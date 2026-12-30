@@ -4,7 +4,7 @@
 
 English | [Русский](README.ru.md)
 
-A Windows app that streams sound to an AV receiver over LAN or Wi-Fi in Hi-Res quality.
+A Windows app that streams Hi-Res sound to AV receivers and other UPnP (DLNA) equipment over LAN or Wi-Fi.
 
 ![AdzerSound menu](assets/menu.png)
 
@@ -15,7 +15,7 @@ A Windows app that streams sound to an AV receiver over LAN or Wi-Fi in Hi-Res q
 ## Requirements
 
 - 64-bit Windows 11
-- an AV receiver or another UPnP (DLNA) player, tested with Denon AVR-X1800H
+- an AV receiver or other UPnP (DLNA) equipment, tested with Denon AVR-X1800H
 - [VB-CABLE](https://vb-cable.com) (donationware), installed with the program
 
 ## Installation

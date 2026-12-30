@@ -4,7 +4,7 @@
 
 [English](README.md) | Русский
 
-Windows-приложение для вывода звука на AV-ресивер по LAN и Wi-Fi в качестве Hi-Res.
+Windows-приложение для вывода звука Hi-Res на AV-ресиверы и другое оборудование с UPnP (DLNA) по LAN и Wi-Fi.
 
 ![Меню AdzerSound](assets/menu.png)
 
@@ -15,7 +15,7 @@ Windows-приложение для вывода звука на AV-ресиве
 ## Требования
 
 - Windows 11, 64 бита
-- AV-ресивер или другой плеер с UPnP (DLNA), проверен Denon AVR-X1800H
+- AV-ресивер или другое оборудование с UPnP (DLNA), проверен Denon AVR-X1800H
 - [VB-CABLE](https://vb-cable.com) (donationware) — ставится вместе с программой
 
 ## Установка
