@@ -7,7 +7,7 @@ BeforeAll {
     $devices = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\MMDevices\Audio'
     $deviceName = '{a45c254e-df1c-4efd-8020-67d146a850e0},2'
     $driverName = '{b3f8fa53-0004-438e-9003-51a46e139bfc},6'
-    $states = @{ 1 = 'on'; 2 = 'off' }
+    $states = @{ 0x00000001 = 'on'; 0x10000001 = 'off' }
     $menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\AdzerSound.lnk"
     $places = @(
         "$env:ProgramFiles\AdzerSound"
@@ -42,7 +42,7 @@ BeforeAll {
     function Get-Cable {
         Get-ChildItem "$devices\Render", "$devices\Capture" | ForEach-Object {
             $names = Get-ItemProperty "$($_.PSPath)\Properties"
-            $state = $states[$_.GetValue('DeviceState') -band 3]
+            $state = $states[$_.GetValue('DeviceState')]
             if ($state -and $names.$driverName -eq 'VB-Audio Virtual Cable') { "$($names.$deviceName): $state" }
         } | Sort-Object
     }
