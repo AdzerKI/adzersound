@@ -4,7 +4,7 @@
 
 [English](README.md) | Русский
 
-Windows-приложение для вывода звука компьютера на ресивер по LAN и Wi-Fi в качестве Hi-Res.
+Windows-приложение для вывода звука на ресивер по LAN и Wi-Fi в качестве Hi-Res.
 
 ![Меню AdzerSound](assets/menu.png)
 
