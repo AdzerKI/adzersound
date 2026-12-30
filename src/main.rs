@@ -2,10 +2,13 @@
 
 use adzersound::discovery::Found;
 use adzersound::engine::Shared;
-use adzersound::{Result, capture, engine, tray};
+use adzersound::{Result, capture, engine, prompt, settings, tray};
 use std::sync::Arc;
 use std::thread::spawn;
 use std::time::Duration;
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows_core::w;
 
 fn main() -> Result<()> {
     windows_core::init_mta()?;
@@ -17,10 +20,20 @@ fn main() -> Result<()> {
         println!("{}", capture::listen(length)?);
         return Ok(());
     }
+    if !first()? {
+        return prompt::running(settings::text());
+    }
     let (shared, found) = (Arc::new(Shared::default()), Found::default());
     let search = found.clone();
     spawn(move || search.run());
     let (playing, receivers) = (shared.clone(), found.clone());
     spawn(move || engine::run(&playing, &receivers));
     tray::run(&shared, &found)
+}
+
+fn first() -> Result<bool> {
+    unsafe {
+        CreateMutexW(None, false, w!("AdzerSound"))?;
+        Ok(GetLastError() != ERROR_ALREADY_EXISTS)
+    }
 }

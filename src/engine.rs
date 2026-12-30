@@ -5,7 +5,8 @@ use crate::lag::{Control, Step};
 use crate::stream::{self, PATH};
 use crate::tape::{LOST, Tape};
 use crate::upnp::Renderer;
-use crate::{Result, capture, settings};
+use crate::{Result, capture, route, settings};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{sleep, spawn};
 use std::time::{Duration, Instant};
@@ -34,9 +35,14 @@ pub enum Status {
 pub struct Shared {
     status: Mutex<Status>,
     claim: Mutex<Option<String>>,
+    chosen: AtomicBool,
 }
 
 impl Shared {
+    pub fn choose(&self) {
+        self.chosen.store(true, Ordering::Relaxed);
+    }
+
     pub fn status(&self) -> Status {
         *self.status.lock().unwrap()
     }
@@ -84,7 +90,8 @@ fn step(shared: &Shared, found: &Found) -> Status {
         return Status::Missing;
     };
     if !claimed {
-        if !directed() {
+        let directed = directed();
+        if !directed && (shared.chosen.load(Ordering::Relaxed) || !settings::connect()) {
             return Status::Quiet;
         }
         match renderer.free() {
@@ -92,7 +99,11 @@ fn step(shared: &Shared, found: &Found) -> Status {
             Ok(false) => return Status::Busy,
             Err(_) => return Status::Missing,
         }
+        if !directed && route::to_receiver().is_err() {
+            return Status::Quiet;
+        }
     }
+    shared.choose();
     match play(&renderer, shared) {
         Ok(()) => Status::Quiet,
         Err(_) => Status::Refused,

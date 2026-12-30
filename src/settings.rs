@@ -14,6 +14,7 @@ pub const NAME: &str = "AdzerSound";
 const TITLE: &str = "Title";
 const COLOUR: &str = "Color";
 const LANGUAGE: &str = "Language";
+const CONNECT: &str = "Connect";
 const LAG: &str = "Lag";
 const RATE: &str = "Rate";
 const BITS: &str = "Bits";
@@ -152,6 +153,20 @@ pub fn set_receiver(receiver: &Renderer) -> Result<()> {
     home.set_string(LOCATION, &receiver.location)?;
     home.set_string(RECEIVER_NAME, &receiver.name)?;
     Ok(home.set_string(RECEIVER, &receiver.id)?)
+}
+
+pub fn connect() -> bool {
+    CURRENT_USER
+        .open(HOME)
+        .and_then(|home| home.get_u32(CONNECT))
+        .unwrap_or(1)
+        != 0
+}
+
+pub fn set_connect(enabled: bool) -> Result<()> {
+    Ok(CURRENT_USER
+        .create(HOME)?
+        .set_u32(CONNECT, enabled as u32)?)
 }
 
 pub fn autostart() -> bool {

@@ -3,7 +3,7 @@ use crate::engine::{Shared, Status};
 use crate::format::{DEPTHS, Format, RATES, STEPS};
 use crate::palette::COLOURS;
 use crate::text::LANGUAGES;
-use crate::{Result, endpoint, prompt, settings};
+use crate::{Result, endpoint, prompt, route, settings};
 use std::thread::spawn;
 use tray_icon::menu::{
     CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
@@ -33,6 +33,7 @@ enum Choice {
     Colour(usize),
     Language(&'static str),
     Autostart,
+    Connect,
     Exit,
 }
 
@@ -70,7 +71,9 @@ pub fn run(shared: &Shared, found: &Found) -> Result<()> {
             stale = true;
             let choice = panel.items.iter().find(|(item, _)| event.id() == item.id());
             match choice.map(|(_, choice)| choice.clone()) {
-                Some(Choice::Exit) => return leave(),
+                Some(Choice::Exit) if prompt::leave(settings::text())? => {
+                    return route::to_computer();
+                }
                 Some(choice) => {
                     let _ = panel.act(&choice);
                     panel.survey()?;
@@ -83,19 +86,6 @@ pub fn run(shared: &Shared, found: &Found) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn leave() -> Result<()> {
-    if !endpoint::on_cable() {
-        return Ok(());
-    }
-    settings::output()
-        .and_then(|id| endpoint::select(&id))
-        .or_else(|_| {
-            let outputs = endpoint::own()?;
-            let (id, _) = outputs.first().ok_or("no other output device")?;
-            endpoint::select(id)
-        })
 }
 
 fn places(found: &Found) -> Places {
@@ -175,6 +165,7 @@ impl<'a> Panel<'a> {
         let lags: Vec<_> = settings::LAGS.into_iter().map(lag).collect();
         let own: Vec<_> = settings::own_lags().map(lag).collect();
         let autostart = check(text.autostart, Choice::Autostart);
+        let connect = check(text.connect, Choice::Connect);
         let exit = check(text.exit, Choice::Exit);
         let chosen = Submenu::new(text.own_delay, true);
         chosen.append_items(&entries(&own))?;
@@ -233,6 +224,7 @@ impl<'a> Panel<'a> {
             &colour,
             &language,
             &autostart.0,
+            &connect.0,
             &PredefinedMenuItem::separator(),
             &exit.0,
         ])?;
@@ -248,7 +240,7 @@ impl<'a> Panel<'a> {
             titles,
             colours,
             languages,
-            vec![own_title, autostart, exit],
+            vec![own_title, autostart, connect, exit],
         ]
         .concat();
         Ok(())
@@ -257,16 +249,14 @@ impl<'a> Panel<'a> {
     fn act(&self, choice: &Choice) -> Result<()> {
         match choice {
             Choice::Output(id) => {
+                self.shared.choose();
                 endpoint::select(id)?;
                 settings::set_output(id)
             }
             Choice::Receiver(id) => {
                 let receiver = self.found.pick(id).ok_or("receiver not found")?;
                 settings::set_receiver(&receiver)?;
-                if !endpoint::on_cable() {
-                    settings::set_output(&endpoint::current()?)?;
-                    endpoint::select(&endpoint::cable()?.get_id()?)?;
-                }
+                route::to_receiver()?;
                 self.shared.claim(id);
                 Ok(())
             }
@@ -286,6 +276,7 @@ impl<'a> Panel<'a> {
             Choice::Colour(colour) => settings::set_colour(*colour),
             Choice::Language(code) => settings::set_language(code),
             Choice::Autostart => settings::set_autostart(!settings::autostart()),
+            Choice::Connect => settings::set_connect(!settings::connect()),
             Choice::Exit => Ok(()),
         }
     }
@@ -322,6 +313,7 @@ impl<'a> Panel<'a> {
                 Choice::Colour(colour) => *colour == settings::colour(),
                 Choice::Language(code) => *code == text.code,
                 Choice::Autostart => settings::autostart(),
+                Choice::Connect => settings::connect(),
                 Choice::OwnTitle | Choice::Exit => false,
             });
         }

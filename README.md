@@ -13,6 +13,7 @@ The program is an icon next to the Windows clock. Its menu has everything:
 - the delay;
 - the name the receiver shows on its display;
 - the color of the icon while the sound plays on the receiver, otherwise it is gray;
+- whether to connect to the receiver on start;
 - the language, English or Russian.
 
 The volume keys of Windows change the volume of the receiver.

@@ -14,6 +14,8 @@ pub mod palette;
 pub mod prompt;
 pub mod receivers;
 #[cfg(windows)]
+pub mod route;
+#[cfg(windows)]
 pub mod settings;
 pub mod spectrum;
 pub mod stream;
