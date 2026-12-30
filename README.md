@@ -9,7 +9,7 @@ All the sound of Windows on a network receiver.
 ![AdzerSound menu](assets/menu.png)
 
 - up to 24 bit 192 kHz, no lossy compression
-- delay from 0.6 seconds
+- minimal delay
 - receiver volume on the Windows volume keys
 
 ## Requirements
