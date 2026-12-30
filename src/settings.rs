@@ -190,9 +190,14 @@ pub fn receiver() -> Option<Receiver> {
 
 pub fn set_receiver(receiver: &Renderer) -> Result<()> {
     let home = CURRENT_USER.create(HOME)?;
-    home.set_string(LOCATION, &receiver.location)?;
+    home.set_string(RECEIVER, &receiver.id)?;
     home.set_string(RECEIVER_NAME, &receiver.name)?;
-    Ok(home.set_string(RECEIVER, &receiver.id)?)
+    set_location(receiver)
+}
+
+pub fn set_location(receiver: &Renderer) -> Result<()> {
+    let home = CURRENT_USER.create(HOME)?;
+    Ok(home.set_string(LOCATION, &receiver.location)?)
 }
 
 pub fn stream() -> Option<String> {

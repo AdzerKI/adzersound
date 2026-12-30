@@ -37,6 +37,7 @@ pub enum Status {
 #[derive(Default)]
 pub struct Shared {
     status: Mutex<Status>,
+    player: Mutex<Option<String>>,
     claim: Mutex<Option<String>>,
     broken: Mutex<Option<Instant>>,
     chosen: AtomicBool,
@@ -77,6 +78,15 @@ impl Shared {
 
     pub fn status(&self) -> Status {
         *self.status.lock().unwrap()
+    }
+
+    pub fn status_of(&self, receiver: Option<&str>) -> Status {
+        match self.status() {
+            Status::Playing(_) if self.player.lock().unwrap().as_deref() != receiver => {
+                Status::Joining
+            }
+            status => status,
+        }
     }
 
     pub fn claim(&self, receiver: &str) {
@@ -177,6 +187,7 @@ fn follow(
     let (played, recorded) = (renderer.clone(), tape.clone());
     spawn(move || guard(&played, &recorded));
     shared.show(Status::Joining);
+    *shared.player.lock().unwrap() = Some(renderer.id.clone());
     let anew = shared.anew.swap(false, Ordering::Relaxed);
     if anew {
         *shared.broken.lock().unwrap() = None;

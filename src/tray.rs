@@ -385,8 +385,9 @@ impl Panel {
         let text = settings::text();
         let mut stale = false;
         let on = endpoint::on_cable();
-        let status = self.shared.status();
         let receiver = settings::receiver();
+        let chosen = receiver.as_ref().map(|it| it.id.as_str());
+        let status = self.shared.status_of(chosen);
         let format = settings::format();
         let output = endpoint::current().unwrap_or_default();
         for (item, choice) in &self.items {

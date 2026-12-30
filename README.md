@@ -23,7 +23,7 @@ A Windows app that streams Hi-Res sound to AV receivers and other UPnP (DLNA) eq
 ## Installation
 
 1. Run [`AdzerSound-Setup.exe`](https://github.com/AdzerKI/adzersound/releases/latest/download/AdzerSound-Setup.exe). If Windows stops it: "More info" → "Run anyway".
-2. Click the icon next to the clock and choose the receiver.
+2. Click the icon next to the clock and choose the receiver. When you turn the receiver on, connecting takes about a minute.
 
 ## Development
 

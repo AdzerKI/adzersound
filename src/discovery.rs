@@ -82,7 +82,7 @@ impl Found {
             && let Some(moved) = self.pick(&chosen.id)
             && moved.location != chosen.location
         {
-            let _ = settings::set_receiver(&moved);
+            let _ = settings::set_location(&moved);
         }
     }
 }
