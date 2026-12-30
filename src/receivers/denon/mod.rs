@@ -8,6 +8,8 @@ use std::time::Duration;
 
 const MAKERS: [&str; 2] = ["denon", "marantz"];
 const PORT: u16 = 23;
+const CHANNELS: &str = "OPINFINS";
+const ACTIVE: char = '2';
 const ANSWER: Duration = Duration::from_millis(400);
 
 pub struct Denon;
@@ -21,6 +23,10 @@ impl Adapter for Denon {
         Ok(shows(address, "PW?", "PWON")? && shows(address, "SI?", "SINET")?)
     }
 
+    fn sounding(&self, address: IpAddr) -> Result<bool> {
+        Ok(signal(&ask(address, &format!("{CHANNELS} ?"))?))
+    }
+
     fn reserve(&self, format: Format, measured: &[(Format, u32)]) -> Option<u32> {
         let scaled = |(other, reserve): &(Format, u32)| {
             (*reserve as f64 * other.bytes() as f64 / format.bytes() as f64) as u32
@@ -29,7 +35,18 @@ impl Adapter for Denon {
     }
 }
 
+fn signal(answer: &str) -> bool {
+    let mut lines = answer.split('\r');
+    let channels = lines.find_map(|line| line.strip_prefix(CHANNELS));
+    channels.is_none_or(|channels| channels.contains(ACTIVE))
+}
+
 fn shows(address: IpAddr, question: &str, expected: &str) -> Result<bool> {
+    let answer = ask(address, question)?;
+    Ok(answer.split('\r').any(|line| line == expected))
+}
+
+fn ask(address: IpAddr, question: &str) -> Result<String> {
     let mut stream = TcpStream::connect_timeout(&SocketAddr::new(address, PORT), PATIENCE)?;
     stream.set_read_timeout(Some(ANSWER))?;
     stream.write_all(format!("{question}\r").as_bytes())?;
@@ -45,15 +62,25 @@ fn shows(address: IpAddr, question: &str, expected: &str) -> Result<bool> {
             Err(error) => return Err(error.into()),
         }
     }
-    Ok(String::from_utf8_lossy(&answer)
-        .split('\r')
-        .any(|line| line == expected))
+    Ok(String::from_utf8_lossy(&answer).into_owned())
 }
 
 #[cfg(test)]
 mod tests {
+    use super::signal;
     use crate::format::Format;
     use crate::receivers::adapter;
+
+    #[test]
+    fn receiver_without_active_input_channels_is_silent() {
+        for (answer, expected) in [
+            ("SYSDA PCM\rOPINFINS 22111111111111000000\r", true),
+            ("SYSDA PCM\rOPINFINS 11111111111111000000\r", false),
+            ("", true),
+        ] {
+            assert_eq!(signal(answer), expected);
+        }
+    }
 
     #[test]
     fn unmeasured_quality_takes_largest_reserve_in_bytes() {

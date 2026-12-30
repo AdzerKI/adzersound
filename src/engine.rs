@@ -18,6 +18,7 @@ const SHARP: Duration = Duration::from_millis(150);
 const REST: Duration = Duration::from_millis(750);
 const TOUCH: Duration = Duration::from_millis(100);
 const LOOK: u32 = 20;
+const MISSES: u32 = 2;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Status {
@@ -28,6 +29,7 @@ pub enum Status {
     Busy,
     Refused,
     Joining,
+    Tuning,
     Playing(Option<f64>),
 }
 
@@ -130,15 +132,25 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
             sleep(WATCH);
         }
     });
+    let (played, recorded) = (renderer.clone(), tape.clone());
+    spawn(move || guard(&played, &recorded));
     shared.show(Status::Joining);
     let title = settings::title();
     renderer.play(&uri, mime, &title)?;
     let mut target = settings::lag();
     let measured = settings::measured(&renderer.id);
     let held = renderer.adapter.reserve(tape.format, &measured);
-    let mut control = Control::new(seconds(target), held.map(seconds));
+    let mut control = Control::new(target.map(seconds), held.map(seconds));
     let (mut second, mut heard, mut asked) = (None, Instant::now(), Instant::now());
+    let keep = |held: f64| settings::set_held(&renderer.id, tape.format, (held * 1000.0) as u32);
     while !tape.closed() && !tape.lost() {
+        if tape.deaf() {
+            if let Some(held) = control.fail() {
+                keep(held)?;
+            }
+            shared.claim(&renderer.id);
+            return Ok(());
+        }
         if asked.elapsed() > WATCH {
             let chosen = settings::receiver().is_some_and(|receiver| receiver.id == renderer.id);
             if !chosen || !directed() {
@@ -164,7 +176,7 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
             if before.elapsed() < SHARP {
                 if target != settings::lag() {
                     target = settings::lag();
-                    control.choose(seconds(target));
+                    control.choose(target.map(seconds));
                 }
                 let lag = tape.head() - at as f64;
                 match control.observe(lag) {
@@ -173,9 +185,13 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
                     Step::Shift(excess) => tape.shift(excess),
                 }
                 if let Some(held) = control.learned() {
-                    settings::set_held(&renderer.id, tape.format, (held * 1000.0) as u32)?;
+                    keep(held)?;
                 }
-                shared.show(Status::Playing(Some(lag)));
+                shared.show(if control.tuning() {
+                    Status::Tuning
+                } else {
+                    Status::Playing(Some(lag))
+                });
             } else if shared.status() == Status::Joining {
                 shared.show(Status::Playing(None));
             }
@@ -185,6 +201,25 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
         sleep(POLL);
     }
     Ok(())
+}
+
+fn guard(renderer: &Renderer, tape: &Tape) {
+    let (mut proved, mut misses) = (false, 0);
+    while !tape.closed() {
+        sleep(WAIT);
+        if !tape.loud() {
+            misses = 0;
+            continue;
+        }
+        match renderer.sounding() {
+            Ok(true) => (proved, misses) = (true, 0),
+            Ok(false) if proved => misses += 1,
+            _ => {}
+        }
+        if misses == MISSES {
+            return tape.deafen();
+        }
+    }
 }
 
 fn directed() -> bool {

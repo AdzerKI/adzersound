@@ -120,6 +120,10 @@ impl Renderer {
         self.rendering.call("SetMute", &muted).map(drop)
     }
 
+    pub fn sounding(&self) -> Result<bool> {
+        self.adapter.sounding(self.address.ip())
+    }
+
     pub fn free(&self) -> Result<bool> {
         if !self.adapter.on_network(self.address.ip())? {
             return Ok(false);

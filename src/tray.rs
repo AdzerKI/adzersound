@@ -27,7 +27,7 @@ enum Choice {
     Quality(Format),
     Rate(u32),
     Bits(u16),
-    Lag(u32),
+    Lag(Option<u32>),
     Title(String),
     OwnTitle,
     Colour(usize),
@@ -42,7 +42,6 @@ struct Places {
     language: &'static str,
     outputs: Vec<(String, String)>,
     receivers: Vec<(String, String)>,
-    qualities: Vec<(String, Format)>,
     titles: Vec<String>,
 }
 
@@ -103,7 +102,6 @@ fn places(found: &Found) -> Places {
         language: settings::text().code,
         outputs: endpoint::own().unwrap_or_default(),
         receivers,
-        qualities: qualities(found),
         titles: titles(),
     }
 }
@@ -111,21 +109,6 @@ fn places(found: &Found) -> Places {
 fn titles() -> Vec<String> {
     let own = Some(settings::title()).filter(|title| title != settings::NAME);
     [settings::NAME.to_owned()].into_iter().chain(own).collect()
-}
-
-fn qualities(found: &Found) -> Vec<(String, Format)> {
-    let renderer = settings::receiver().and_then(|receiver| found.pick(&receiver.id));
-    let measured = renderer.as_ref().map(|it| settings::measured(&it.id));
-    let measured = measured.unwrap_or_default();
-    let text = settings::text();
-    let label = |(name, step): (&str, Format)| {
-        let held = renderer
-            .as_ref()
-            .and_then(|renderer| renderer.adapter.reserve(step, &measured))
-            .map(|held| held.max(settings::lag()) as f64 / 1000.0);
-        (format!("{name} — {}", text.sound(step, held)), step)
-    };
-    text.steps.into_iter().zip(STEPS).map(label).collect()
 }
 
 fn check(text: &str, choice: Choice) -> (CheckMenuItem, Choice) {
@@ -161,8 +144,10 @@ impl<'a> Panel<'a> {
         let receivers: Vec<_> = receivers
             .map(|(id, name)| check(name, Choice::Receiver(id.clone())))
             .collect();
-        let lag = |lag| check(&text.seconds(lag as f64 / 1000.0), Choice::Lag(lag));
-        let lags: Vec<_> = settings::LAGS.into_iter().map(lag).collect();
+        let lag = |lag| check(&text.seconds(lag as f64 / 1000.0), Choice::Lag(Some(lag)));
+        let auto = check(text.auto, Choice::Lag(None));
+        let lags = settings::LAGS.into_iter().map(lag);
+        let lags: Vec<_> = [auto].into_iter().chain(lags).collect();
         let own: Vec<_> = settings::own_lags().map(lag).collect();
         let autostart = check(text.autostart, Choice::Autostart);
         let connect = check(text.connect, Choice::Connect);
@@ -172,9 +157,12 @@ impl<'a> Panel<'a> {
         let delay = Submenu::new(text.delay, true);
         delay.append_items(&entries(&lags))?;
         delay.append_items(&[&PredefinedMenuItem::separator(), &chosen])?;
-        let steps = self.places.qualities.iter();
+        let steps = text.steps.into_iter().zip(STEPS);
         let steps: Vec<_> = steps
-            .map(|(label, step)| check(label, Choice::Quality(*step)))
+            .map(|(name, step)| {
+                let label = format!("{name} — {}", text.sound(step, None));
+                check(&label, Choice::Quality(step))
+            })
             .collect();
         let rates: Vec<_> = RATES
             .into_iter()
@@ -317,7 +305,7 @@ impl<'a> Panel<'a> {
                 Choice::OwnTitle | Choice::Exit => false,
             });
         }
-        let icon = if matches!(status, Status::Playing(_)) {
+        let icon = if matches!(status, Status::Playing(_) | Status::Tuning) {
             2 * settings::colour() as u16 + settings::light() as u16 + 1
         } else {
             STILL
@@ -325,6 +313,7 @@ impl<'a> Panel<'a> {
         let name = receiver.map(|receiver| receiver.name).unwrap_or_default();
         let text = match status {
             Status::Joining => text.joining.replace(NAME, &name),
+            Status::Tuning => text.tuning.replace(NAME, &name),
             Status::Playing(lag) => format!("{name}: {}", text.sound(format, lag)),
             _ if !on => text.local.to_owned(),
             Status::Quiet => text.joining.replace(NAME, &name),

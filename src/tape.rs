@@ -9,6 +9,8 @@ pub const STUCK: Duration = Duration::from_secs(10);
 pub const BLOCK: usize = SOURCE as usize * 12 / 1000;
 
 const OPENING: Duration = Duration::from_secs(12);
+const LOUD: Duration = Duration::from_secs(1);
+const AUDIBLE: f32 = 0.01;
 
 pub struct Tape {
     pub format: Format,
@@ -27,6 +29,8 @@ struct State {
     fed: Instant,
     joined: bool,
     closed: bool,
+    loud: Option<Instant>,
+    deaf: bool,
 }
 
 pub struct Block {
@@ -47,6 +51,8 @@ impl Tape {
             fed: Instant::now() + OPENING,
             joined: false,
             closed: false,
+            loud: None,
+            deaf: false,
         };
         Self {
             format,
@@ -60,8 +66,24 @@ impl Tape {
     }
 
     pub fn record(&self, frames: &[Frame]) {
-        self.state().frames.extend(frames);
+        let mut state = self.state();
+        state.frames.extend(frames);
+        if frames.iter().flatten().any(|sample| sample.abs() > AUDIBLE) {
+            state.loud = Some(Instant::now());
+        }
         self.ready.notify_one();
+    }
+
+    pub fn loud(&self) -> bool {
+        self.state().loud.is_some_and(|at| at.elapsed() < LOUD)
+    }
+
+    pub fn deafen(&self) {
+        self.state().deaf = true;
+    }
+
+    pub fn deaf(&self) -> bool {
+        self.state().deaf
     }
 
     pub fn take(&self) -> Option<Block> {

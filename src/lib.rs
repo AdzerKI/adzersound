@@ -17,6 +17,8 @@ pub mod receivers;
 pub mod route;
 #[cfg(windows)]
 pub mod settings;
+#[cfg(windows)]
+pub mod setup;
 pub mod spectrum;
 pub mod stream;
 pub mod tape;

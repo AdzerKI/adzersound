@@ -23,7 +23,7 @@ struct Trial {
 }
 
 pub struct Control {
-    chosen: f64,
+    chosen: Option<f64>,
     goal: Option<f64>,
     held: Option<f64>,
     fresh: Option<f64>,
@@ -33,7 +33,7 @@ pub struct Control {
 }
 
 impl Control {
-    pub fn new(chosen: f64, held: Option<f64>) -> Self {
+    pub fn new(chosen: Option<f64>, held: Option<f64>) -> Self {
         Self {
             chosen,
             goal: None,
@@ -45,11 +45,21 @@ impl Control {
         }
     }
 
-    pub fn choose(&mut self, chosen: f64) {
+    pub fn choose(&mut self, chosen: Option<f64>) {
         self.chosen = chosen;
-        self.goal = Some(chosen);
+        self.goal = chosen.or(self.held);
         self.trial = None;
         self.urgent = true;
+    }
+
+    pub fn tuning(&self) -> bool {
+        self.trial.is_some()
+    }
+
+    pub fn fail(&mut self) -> Option<f64> {
+        let goal = self.goal?;
+        let trial = self.trial.take();
+        Some(trial.map_or(goal + RISE, |trial| trial.back))
     }
 
     pub fn learned(&mut self) -> Option<f64> {
@@ -82,7 +92,11 @@ impl Control {
 
     fn aim(&mut self, lag: f64) -> f64 {
         let Some(goal) = self.goal else {
-            let goal = self.chosen.max(self.held.unwrap_or_default());
+            let goal = match (self.chosen, self.held) {
+                (Some(chosen), held) => chosen.max(held.unwrap_or_default()),
+                (None, Some(held)) if lag < held || lag - held > slack(held) => held,
+                (None, _) => lag,
+            };
             self.urgent = self.held.is_none() || lag < goal;
             self.goal = Some(goal);
             return goal;
@@ -100,6 +114,7 @@ impl Control {
         };
         self.trial = None;
         self.goal = Some(settled);
+        self.held = Some(settled);
         self.fresh = Some(settled);
         settled
     }
@@ -136,38 +151,73 @@ mod tests {
     #[test]
     fn stream_starts_at_chosen_lag_or_known_reserve_of_receiver() {
         for (chosen, held, start, goal) in [
-            (0.5, None, 2.8, 0.5),
-            (0.5, Some(1.8), 2.8, 1.8),
-            (1.0, Some(0.5), 0.6, 1.0),
-            (0.5, Some(1.8), 0.6, 1.8),
+            (Some(0.5), None, 2.8, 0.5),
+            (Some(0.5), Some(1.8), 2.8, 1.8),
+            (Some(1.0), Some(0.5), 0.6, 1.0),
+            (Some(0.5), Some(1.8), 0.6, 1.8),
+            (None, Some(0.5), 2.8, 0.5),
+            (None, Some(1.8), 0.6, 1.8),
         ] {
             let mut control = Control::new(chosen, held);
             assert!((shift(settle(&mut control, start)) - (start - goal)).abs() < 1e-9);
         }
         for (held, start) in [(None, 0.6), (Some(1.8), 2.4)] {
-            let mut control = Control::new(0.5, held);
+            let mut control = Control::new(Some(0.5), held);
             assert!(matches!(settle(&mut control, start), Step::Ratio(_)));
         }
     }
 
     #[test]
+    fn automatic_lag_keeps_reserve_receiver_started_with() {
+        for (held, start) in [(None, 2.8), (Some(0.5), 0.6)] {
+            let mut control = Control::new(None, held);
+            for _ in 0..TRIAL {
+                let step = control.observe(start);
+                assert!(matches!(step, Step::Hold | Step::Ratio(1.0)));
+            }
+            assert!(!control.tuning() && control.learned().is_none());
+        }
+    }
+
+    #[test]
+    fn automatic_lag_leaves_failed_choice_for_held_reserve() {
+        let mut control = Control::new(Some(1.0), Some(0.5));
+        settle(&mut control, 1.0);
+        control.choose(None);
+        assert!((shift(control.observe(1.0)) - 0.5).abs() < 1e-9);
+        assert!(control.tuning());
+    }
+
+    #[test]
     fn chosen_lag_receiver_cannot_hold_returns_to_previous_once() {
-        let mut control = Control::new(0.5, Some(1.8));
+        let mut control = Control::new(Some(0.5), Some(1.8));
         settle(&mut control, 1.8);
-        control.choose(1.0);
+        control.choose(Some(1.0));
         assert!((shift(control.observe(1.8)) - 0.8).abs() < 1e-9);
         assert!(matches!(settle(&mut control, 1.8), Step::Ratio(_)));
         assert_eq!(control.learned(), Some(1.8));
+        assert!(!control.tuning());
         for _ in 0..TRIAL * 2 {
             assert!(matches!(control.observe(1.9), Step::Ratio(_)));
         }
     }
 
     #[test]
-    fn chosen_lag_that_holds_is_learned() {
-        let mut control = Control::new(0.5, None);
+    fn silenced_receiver_gets_reserve_it_played_with() {
+        let mut control = Control::new(Some(0.6), Some(0.6));
+        assert_eq!(control.fail(), None);
         settle(&mut control, 0.6);
-        control.choose(0.4);
+        assert!((control.fail().unwrap() - 0.8).abs() < 1e-9);
+        control.choose(Some(0.2));
+        shift(control.observe(0.6));
+        assert_eq!(control.fail(), Some(0.6));
+    }
+
+    #[test]
+    fn chosen_lag_that_holds_is_learned() {
+        let mut control = Control::new(Some(0.5), None);
+        settle(&mut control, 0.6);
+        control.choose(Some(0.4));
         assert!((shift(control.observe(0.6)) - 0.2).abs() < 1e-9);
         for _ in 0..TRIAL + SETTLED {
             assert!(!matches!(control.observe(0.4), Step::Shift(_)));
@@ -177,7 +227,7 @@ mod tests {
 
     #[test]
     fn break_raises_reserve_and_single_outlier_does_not() {
-        let mut control = Control::new(0.5, None);
+        let mut control = Control::new(Some(0.5), None);
         settle(&mut control, 0.6);
         assert!(matches!(control.observe(1.9), Step::Ratio(_)));
         let excess = (0..WINDOW).find_map(|_| match control.observe(1.4) {
@@ -191,7 +241,7 @@ mod tests {
     #[test]
     fn drift_is_steered_towards_goal_within_limit() {
         for (lag, sign) in [(0.8, -1.0), (0.4, 1.0)] {
-            let mut control = Control::new(0.6, None);
+            let mut control = Control::new(Some(0.6), None);
             settle(&mut control, 0.6);
             control.seen.clear();
             let Step::Ratio(ratio) = settle(&mut control, lag) else {

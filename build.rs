@@ -18,6 +18,8 @@ const ASSETS: &str = "assets";
 const PALETTE: &str = "src/palette.rs";
 const SIZES: [u32; 8] = [16, 20, 24, 28, 32, 40, 48, 256];
 const BARS: [u32; 3] = [38, 75, 55];
+const SIDE: [u32; 2] = [328, 628];
+const PANEL: &str = "#1c1c1c";
 
 fn main() -> Result<()> {
     println!("cargo:rerun-if-changed={ASSETS}");
@@ -34,6 +36,7 @@ fn main() -> Result<()> {
         icons += &format!("{number} ICON \"{name}\"\n");
     }
     write(built.join("icons.rc"), icons)?;
+    write(built.join("side.bmp"), side()?)?;
     let release = env::var("CARGO_PKG_VERSION")?;
     let macros = [
         format!("VERSION={},0", release.replace('.', ",")),
@@ -51,14 +54,44 @@ fn main() -> Result<()> {
 fn icon(colour: &str) -> Result<IconDir> {
     let mut icon = IconDir::new(ResourceType::Icon);
     for size in SIZES {
-        let drawing = wave(size, colour);
-        let tree = Tree::from_str(&drawing, &Options::default(), &Resolvers::default())?;
-        let mut pixels = Pixmap::new(size, size).ok_or("icon size")?;
-        resvg::render(&tree, Transform::identity(), &mut pixels.as_mut());
+        let pixels = paint(&wave(size, colour), size, size)?;
         let image = IconImage::from_rgba_data(size, size, pixels.take_demultiplied());
         icon.add_entry(IconDirEntry::encode(&image)?);
     }
     Ok(icon)
+}
+
+fn side() -> Result<Vec<u8>> {
+    let [width, height] = SIDE;
+    let (_, [colour, _]) = COLOURS[0];
+    let size = width / 2;
+    let drawing = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><rect width="{width}" height="{height}" fill="{PANEL}"/><g transform="translate({} {})">{}</g></svg>"#,
+        (width - size) / 2,
+        (height - size) / 2,
+        wave(size, colour),
+    );
+    let pixels = paint(&drawing, width, height)?;
+    let start = 54;
+    let length = 3 * width * height;
+    let mut bitmap = b"BM".to_vec();
+    for field in [start + length, 0, start, 40, width, height, 1 | 24 << 16] {
+        bitmap.extend(field.to_le_bytes());
+    }
+    bitmap.resize(start as usize, 0);
+    for row in pixels.data().chunks(4 * width as usize).rev() {
+        for pixel in row.chunks(4) {
+            bitmap.extend([pixel[2], pixel[1], pixel[0]]);
+        }
+    }
+    Ok(bitmap)
+}
+
+fn paint(drawing: &str, width: u32, height: u32) -> Result<Pixmap> {
+    let tree = Tree::from_str(drawing, &Options::default(), &Resolvers::default())?;
+    let mut pixels = Pixmap::new(width, height).ok_or("empty picture")?;
+    resvg::render(&tree, Transform::identity(), &mut pixels.as_mut());
+    Ok(pixels)
 }
 
 fn wave(size: u32, colour: &str) -> String {

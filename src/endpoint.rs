@@ -6,20 +6,24 @@ use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::Duration;
 use wasapi::{Device, DeviceEnumerator, DeviceState, Direction, SampleType, WaveFormat};
-use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_DeviceDesc;
+use windows::Win32::Devices::FunctionDiscovery::{
+    PKEY_Device_DeviceDesc, PKEY_DeviceInterface_FriendlyName,
+};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, PKEY_AudioEndpoint_FormFactor, Speakers,
+    DEVICE_STATE, DEVICE_STATE_ACTIVE, DEVICE_STATE_DISABLED, IMMDevice, IMMDeviceEnumerator,
+    MMDeviceEnumerator, PKEY_AudioEndpoint_FormFactor, Speakers, eAll,
 };
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
 };
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, STGM_READ};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows_core::{GUID, HRESULT, HSTRING, IUnknown, PCWSTR, PWSTR, interface};
 
 const CABLE: &str = "VB-Audio Virtual Cable";
+pub const MAKER_LABEL: &str = "CABLE Input";
 const POLICY: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
 const ROLES: u32 = 3;
 const SETTLE: Duration = Duration::from_millis(500);
@@ -44,6 +48,7 @@ unsafe trait IPolicyConfig: IUnknown {
         value: *const PROPVARIANT,
     ) -> HRESULT;
     fn set_default_endpoint(&self, id: PCWSTR, role: u32) -> HRESULT;
+    fn set_endpoint_visibility(&self, id: PCWSTR, visible: i32) -> HRESULT;
 }
 
 fn outputs() -> Result<Vec<Device>> {
@@ -59,25 +64,53 @@ fn wired(device: &Device) -> bool {
         .is_ok_and(|name| name == CABLE)
 }
 
-fn stereo(device: &Device) -> bool {
-    form(device).is_ok_and(|form| form == Speakers.0 as u32)
+fn stereo(device: &IMMDevice) -> bool {
+    property(device, &PKEY_AudioEndpoint_FormFactor)
+        .and_then(|form| Ok(u32::try_from(&form)?))
+        .is_ok_and(|form| form == Speakers.0 as u32)
 }
 
-fn form(device: &Device) -> Result<u32> {
-    let form = unsafe {
-        system(device)?
-            .OpenPropertyStore(STGM_READ)?
-            .GetValue(&PKEY_AudioEndpoint_FormFactor)?
-    };
-    Ok(u32::try_from(&form)?)
+fn property(device: &IMMDevice, key: &PROPERTYKEY) -> Result<PROPVARIANT> {
+    Ok(unsafe { device.OpenPropertyStore(STGM_READ)?.GetValue(key)? })
+}
+
+fn devices() -> Result<IMMDeviceEnumerator> {
+    Ok(unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? })
 }
 
 fn system(device: &Device) -> Result<IMMDevice> {
     let id = HSTRING::from(device.get_id()?);
-    unsafe {
-        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        Ok(devices.GetDevice(&id)?)
+    Ok(unsafe { devices()?.GetDevice(&id)? })
+}
+
+fn cables() -> Result<Vec<IMMDevice>> {
+    let states = DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_DISABLED.0);
+    let every = unsafe { devices()?.EnumAudioEndpoints(eAll, states)? };
+    let every = (0..unsafe { every.GetCount()? }).map(|index| unsafe { every.Item(index) });
+    let every: Vec<_> = every.collect::<windows_core::Result<_>>()?;
+    let named = |device: &IMMDevice| {
+        property(device, &PKEY_DeviceInterface_FriendlyName)
+            .is_ok_and(|name| name.to_string() == CABLE)
+    };
+    Ok(every.into_iter().filter(named).collect())
+}
+
+pub fn installed() -> Result<bool> {
+    Ok(!cables()?.is_empty())
+}
+
+pub fn arrange(spare: bool) -> Result<()> {
+    let policy = policy()?;
+    for device in cables()? {
+        let visible = spare || stereo(&device);
+        unsafe {
+            let id = device.GetId()?;
+            let outcome = policy.set_endpoint_visibility(PCWSTR(id.0), visible as i32);
+            CoTaskMemFree(Some(id.0.cast()));
+            outcome.ok()?;
+        }
     }
+    Ok(())
 }
 
 pub fn cable() -> Result<Device> {
@@ -90,7 +123,7 @@ pub fn cable() -> Result<Device> {
     }
     let device = outputs()?
         .into_iter()
-        .find(|device| wired(device) && stereo(device))
+        .find(|device| wired(device) && system(device).is_ok_and(|device| stereo(&device)))
         .ok_or("no VB-CABLE device")?;
     *known = Some(device.get_id()?);
     Ok(device)

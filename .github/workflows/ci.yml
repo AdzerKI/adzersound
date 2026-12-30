@@ -14,14 +14,14 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64 g++ scons zlib1g-dev bzip2 curl jq unzip
       - run: scripts/build.sh
       - uses: actions/upload-artifact@v7
         with:
           name: AdzerSound
-          path: target/x86_64-pc-windows-gnu/release/AdzerSound.exe
+          path: target/AdzerSound-Setup.exe
           if-no-files-found: error

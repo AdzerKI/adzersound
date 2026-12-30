@@ -13,6 +13,10 @@ pub trait Adapter: Send + Sync {
         Ok(false)
     }
 
+    fn sounding(&self, _address: IpAddr) -> Result<bool> {
+        Ok(true)
+    }
+
     fn head(&self, format: Format) -> Head {
         format.rf64()
     }

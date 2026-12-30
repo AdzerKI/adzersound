@@ -10,7 +10,7 @@ The program is an icon next to the Windows clock. Its menu has everything:
 
 - the outputs of the computer and the receivers found on the network;
 - the quality, from 8 bit 44.1 kHz to 24 bit 192 kHz;
-- the delay;
+- the delay: the program finds it itself, or you can choose your own;
 - the name the receiver shows on its display;
 - the color of the icon while the sound plays on the receiver, otherwise it is gray;
 - whether to connect to the receiver on start;
@@ -28,11 +28,10 @@ So far the program has been tested with one receiver, a Denon AVR-X1800H. If you
 
 ## Getting started
 
-There is no release yet, so [build the program](#building) first.
+There is no release yet, so [build the installer](#building) first.
 
-1. Install VB-CABLE and restart the computer.
-2. Run `AdzerSound.exe`. When Windows asks about the network, allow access on private networks: the receiver takes the sound from your computer.
-3. Click the sound wave icon next to the clock and choose the receiver.
+1. Run `AdzerSound-Setup.exe`. If the computer doesn't have VB-CABLE, it will be installed too.
+2. Click the sound wave icon next to the clock and choose the receiver.
 
 To bring the sound back to the computer, choose its speakers in the same menu.
 
@@ -59,6 +58,7 @@ To add a brand:
 |---|---|
 | `serves` | Is this the brand? The name of the manufacturer comes in lower case |
 | `on_network` | Is the receiver on, with its network input selected? |
+| `sounding` | Is there a signal at the input of the receiver? If music plays and there is none, the program starts the stream again |
 | `head` | In what form does it get the sound: the MIME type, the length and the file header. RF64 by default |
 | `reserve` | What delay does a quality need if it hasn't been measured yet? |
 
@@ -70,13 +70,13 @@ Copy one of the sets in [`src/text.rs`](src/text.rs), translate it and add it to
 
 ## Building
 
-The program is built on Linux. You need [rustup](https://rustup.rs) and the MinGW-w64 compiler, on Debian and Ubuntu it is the `gcc-mingw-w64-x86-64` package.
+The program is built on Linux. You need [rustup](https://rustup.rs) and these Debian or Ubuntu packages: `gcc-mingw-w64`, `g++`, `scons`, `zlib1g-dev`, `bzip2`, `curl`, `jq` and `unzip`.
 
 ```sh
 scripts/build.sh
 ```
 
-The script checks the code, runs the tests and prints the path to `AdzerSound.exe`.
+The script checks the code, runs the tests and prints the path to the installer, `AdzerSound-Setup.exe`. It downloads NSIS and VB-CABLE itself.
 
 ## Finding where the sound breaks
 
