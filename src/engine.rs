@@ -1,7 +1,7 @@
 use crate::discovery::Found;
 use crate::endpoint::{self, Knob};
 use crate::format::SOURCE;
-use crate::lag::{Control, Lesson, Step, usual};
+use crate::lag::{Control, Lesson, Step, rise, usual};
 use crate::stream::{self, PATH};
 use crate::tape::{LOST, Tape};
 use crate::upnp::Renderer;
@@ -189,7 +189,8 @@ fn follow(
     let least = renderer.adapter.least(tape.format);
     let extra = settings::EXTRA.own(&link, tape.format).map(seconds);
     let expected = start.filter(|_| !anew);
-    let mut control = Control::new(expected, least, extra, *shared.broken.lock().unwrap());
+    let (rise, broken) = (rise(tape.format.bits), *shared.broken.lock().unwrap());
+    let mut control = Control::new(expected, least, extra, rise, broken);
     let ahead = control.ahead();
     tape.lead(ahead);
     settings::set_stream(&uri)?;

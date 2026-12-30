@@ -9,7 +9,8 @@ const NEAR: f64 = 0.15;
 const SLACK: f64 = 0.3;
 const SHARE: f64 = 0.5;
 const SAME: Duration = Duration::from_secs(10);
-const RISE: f64 = 0.2;
+const SHALLOW: u16 = 16;
+const RISE: f64 = 2.0 * STEP;
 const PACE: f64 = 0.003;
 const GAIN: f64 = 2.0 * PACE;
 const LEARN: f64 = PACE * PACE;
@@ -31,8 +32,10 @@ pub enum Lesson {
 
 pub struct Control {
     start: Option<f64>,
+    least: Option<f64>,
     uncut: Option<f64>,
     extra: f64,
+    rise: f64,
     drift: f64,
     goal: Option<f64>,
     lesson: Option<Lesson>,
@@ -48,12 +51,15 @@ impl Control {
         start: Option<f64>,
         least: Option<f64>,
         extra: Option<f64>,
+        rise: f64,
         broken: Option<Instant>,
     ) -> Self {
         Self {
             start,
+            least,
             uncut: least,
             extra: extra.unwrap_or(0.0),
+            rise,
             drift: 0.0,
             goal: None,
             lesson: None,
@@ -135,7 +141,15 @@ impl Control {
             }
             (Some(_), None) if self.uncut.is_some() => (lag, NEAR),
             (Some(goal), None) if usual(lag, goal) => (goal, slack(goal)),
-            (Some(goal), None) => (self.raise(goal, now), NEAR),
+            (Some(goal), None) => {
+                let raised = self.raise(goal, now);
+                if self.least.is_some() {
+                    (self.uncut, self.begun, self.lowered) = (self.least, Some(now), true);
+                    (lag, NEAR)
+                } else {
+                    (raised, NEAR)
+                }
+            }
         };
         self.goal = Some(goal);
         let excess = lag - goal;
@@ -169,9 +183,9 @@ impl Control {
         if last.is_none_or(|last| now - last > STEADY) {
             return goal;
         }
-        self.extra += RISE;
+        self.extra += self.rise;
         self.lesson = Some(Lesson::Extra(self.extra));
-        goal + RISE
+        goal + self.rise
     }
 
     fn median(&self) -> f64 {
@@ -179,6 +193,10 @@ impl Control {
         sorted.sort_by(f64::total_cmp);
         sorted[sorted.len() / 2]
     }
+}
+
+pub fn rise(bits: u16) -> f64 {
+    if bits > SHALLOW { RISE } else { STEP }
 }
 
 pub fn usual(lag: f64, known: f64) -> bool {
@@ -207,7 +225,7 @@ mod tests {
 
         fn known(start: Option<f64>, extra: f64, broken: Option<Instant>) -> Self {
             Self {
-                control: Control::new(start, None, Some(extra), broken),
+                control: Control::new(start, None, Some(extra), RISE, broken),
                 now: Instant::now(),
             }
         }
@@ -265,7 +283,7 @@ mod tests {
     fn reserve_that_may_be_cut_goes_down_once_receiver_settles_and_never_below_least() {
         for (extra, cut) in [(0.0, 3.7), (1.0, 2.7)] {
             let mut stream = Stream {
-                control: Control::new(Some(3.0), Some(0.3), Some(extra), None),
+                control: Control::new(Some(3.0), Some(0.3), Some(extra), STEP, None),
                 now: Instant::now(),
             };
             assert_eq!(stream.control.ahead(), 0.0);
@@ -307,7 +325,7 @@ mod tests {
             (Some(RISE), -2, BEAT * 4, 0.8, Some(Lesson::Extra(RISE))),
         ] {
             let mut stream = Stream {
-                control: Control::new(None, Some(0.3), extra, None),
+                control: Control::new(None, Some(0.3), extra, RISE, None),
                 now: Instant::now(),
             };
             assert_eq!(stream.shift(3.0, EARLY), None);
@@ -315,8 +333,9 @@ mod tests {
             stream.control.nudge(steps);
             assert_eq!(stream.shift(0.3, calm), None);
             stream.control.learned();
-            assert_eq!(stream.shift(1.3, BEAT * 7), Some(back));
+            assert_eq!(stream.shift(1.3, BEAT * 7), None);
             assert_eq!(stream.control.learned(), lesson);
+            assert_eq!(stream.shift(1.3, EARLY + BEAT * 4), Some(back));
         }
     }
 
