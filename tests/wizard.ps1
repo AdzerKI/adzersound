@@ -5,10 +5,12 @@ Add-Type -Namespace AdzerSound -Name Screen -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, int[] sides);
 [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr canvas, uint flags);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr sender, IntPtr control);
 '@
 $perMonitor = [IntPtr]-4
 $fullContent = 2
-$next = '1'
+$command = 0x0111
+$next = 1
 $kind = [Windows.Automation.AutomationElement]
 $tree = [Windows.Automation.TreeScope]::Descendants
 $every = [Windows.Automation.Condition]::TrueCondition
@@ -17,9 +19,12 @@ function Read-Page {
     $run.Refresh()
     if ($run.HasExited -or $run.MainWindowHandle -eq [IntPtr]::Zero) { return }
     $parts = @($kind::FromHandle($run.MainWindowHandle).FindAll($tree, $every))
-    $button = $parts | Where-Object { $_.Current.AutomationId -eq $next -and $_.Current.IsEnabled } | Select-Object -First 1
+    $button = $parts | Where-Object { $_.Current.AutomationId -eq "$next" -and $_.Current.IsEnabled } | Select-Object -First 1
     if ($button) {
-        [pscustomobject]@{ Button = $button; Text = @($parts | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
+        [pscustomobject]@{
+            Button = [IntPtr]$button.Current.NativeWindowHandle
+            Text   = @($parts | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
+        }
     }
 }
 
@@ -49,5 +54,5 @@ while (-not $run.HasExited) {
     $count++
     Save-Window (Join-Path $Folder "$count.png")
     $page.Text -join "`n"
-    $page.Button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    [void][AdzerSound.Screen]::PostMessage($run.MainWindowHandle, $command, [IntPtr]$next, $page.Button)
 }
