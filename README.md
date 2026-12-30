@@ -10,7 +10,7 @@ The program is an icon next to the Windows clock. Its menu has everything:
 
 - the outputs of the computer and the receivers found on the network;
 - the quality, from 8 bit 44.1 kHz to 24 bit 192 kHz;
-- "Find again" for the delay, in case it has become too long;
+- resetting the delay, in case it has become too long;
 - the name the receiver shows on its display;
 - the color of the icon while the sound plays on the receiver, otherwise it is gray;
 - whether to connect to the receiver on start;
@@ -45,7 +45,7 @@ About once a second the program asks the receiver how much it has played. The di
 
 A receiver gathers a small reserve of sound before it starts to play, and the program remembers this reserve. Right after power-on it can be several times larger than usual. The program then starts the stream once more, and the delay is back to normal.
 
-If the sound breaks twice within 10 minutes, the reserve is too small. The program raises it and remembers it for this receiver and this quality.
+If the sound breaks twice within 10 minutes, the reserve is too small. This happens over Wi-Fi when the connection stalls for a moment. The program adds 0.1 seconds and repeats this until the breaks stop. It remembers the reserve for each quality, separately for the cable and for Wi-Fi.
 
 ## Adding a receiver
 

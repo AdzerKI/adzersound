@@ -30,6 +30,7 @@ struct State {
     joined: bool,
     closed: bool,
     loud: Option<Instant>,
+    faltered: bool,
     deaf: bool,
 }
 
@@ -52,6 +53,7 @@ impl Tape {
             joined: false,
             closed: false,
             loud: None,
+            faltered: false,
             deaf: false,
         };
         Self {
@@ -76,6 +78,14 @@ impl Tape {
 
     pub fn loud(&self) -> bool {
         self.state().loud.is_some_and(|at| at.elapsed() < LOUD)
+    }
+
+    pub fn falter(&self) {
+        self.state().faltered = true;
+    }
+
+    pub fn faltered(&self) -> bool {
+        std::mem::take(&mut self.state().faltered)
     }
 
     pub fn deafen(&self) {

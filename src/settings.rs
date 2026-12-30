@@ -109,28 +109,29 @@ pub fn light() -> bool {
 pub struct Measures(&'static str);
 
 impl Measures {
-    pub fn all(&self, receiver: &str) -> Vec<(Format, u32)> {
+    pub fn all(&self, link: &str) -> Vec<(Format, u32)> {
         let Ok(known) = CURRENT_USER.open(self.0) else {
             return Vec::new();
         };
         RATES
             .into_iter()
             .flat_map(|rate| DEPTHS.map(|bits| Format::new(rate, bits)))
-            .filter_map(|format| Some((format, known.get_u32(pair(receiver, format)).ok()?)))
+            .filter_map(|format| Some((format, known.get_u32(pair(link, format)).ok()?)))
             .collect()
     }
 
-    pub fn keep(&self, receiver: &str, format: Format, seconds: f64) -> Result<()> {
+    pub fn keep(&self, link: &str, format: Format, seconds: f64) -> Result<()> {
         let milliseconds = (seconds * 1000.0).round() as u32;
         Ok(CURRENT_USER
             .create(self.0)?
-            .set_u32(pair(receiver, format), milliseconds)?)
+            .set_u32(pair(link, format), milliseconds)?)
     }
 
     fn forget(&self, receiver: &str) -> Result<()> {
         let known = CURRENT_USER.create(self.0)?;
-        for (format, _) in self.all(receiver) {
-            known.remove_value(pair(receiver, format))?;
+        let names: Vec<_> = known.values()?.map(|(name, _)| name).collect();
+        for name in names.iter().filter(|name| name.starts_with(receiver)) {
+            known.remove_value(name)?;
         }
         Ok(())
     }
@@ -141,8 +142,8 @@ pub fn forget_delay(receiver: &str) -> Result<()> {
     EXTRA.forget(receiver)
 }
 
-fn pair(receiver: &str, format: Format) -> String {
-    format!("{receiver} {}/{}", format.rate, format.bits)
+fn pair(link: &str, format: Format) -> String {
+    format!("{link} {}/{}", format.rate, format.bits)
 }
 
 pub fn format() -> Format {

@@ -72,6 +72,10 @@ impl Renderer {
         })
     }
 
+    pub fn link(&self) -> String {
+        format!("{} {}", self.id, self.address.ip())
+    }
+
     pub fn local(&self) -> Result<IpAddr> {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
         socket.connect(self.address)?;

@@ -8,7 +8,8 @@ const STEADY: Duration = Duration::from_secs(600);
 const NEAR: f64 = 0.15;
 const SLACK: f64 = 0.3;
 const SHARE: f64 = 0.5;
-const RISE: f64 = 0.2;
+const SAME: Duration = Duration::from_secs(10);
+const RISE: f64 = 0.1;
 const PACE: f64 = 0.003;
 const GAIN: f64 = 2.0 * PACE;
 const LEARN: f64 = PACE * PACE;
@@ -52,10 +53,15 @@ impl Control {
         }
     }
 
-    pub fn fail(&mut self, now: Instant) {
-        if let Some(goal) = self.goal {
-            self.raise(goal, now);
+    pub fn fail(&mut self, now: Instant) -> Option<f64> {
+        let goal = self.goal?;
+        let raised = self.raise(goal, now);
+        if raised == goal {
+            return None;
         }
+        self.goal = Some(raised);
+        self.seen.clear();
+        Some(raised - goal)
     }
 
     pub fn broken(&self) -> Option<Instant> {
@@ -81,7 +87,7 @@ impl Control {
                 self.lesson = Some(Lesson::Start(lag));
                 let known = self.start.filter(|&start| usual(lag, start));
                 let goal = known.map_or(lag, |start| start.min(lag)) + self.extra;
-                (goal, if lag > goal { slack(goal) } else { NEAR })
+                (goal, if lag > goal { slack(goal) } else { 0.0 })
             }
             Some(goal) if usual(lag, goal) => (goal, slack(goal)),
             Some(goal) => (self.raise(goal, now), NEAR),
@@ -109,7 +115,7 @@ impl Control {
             return goal;
         }
         let last = self.broken.replace(now);
-        if last.is_none_or(|last| now - last > STEADY) {
+        if last.is_none_or(|last| !(SAME..=STEADY).contains(&(now - last))) {
             return goal;
         }
         self.extra += RISE;
@@ -192,7 +198,7 @@ mod tests {
 
     #[test]
     fn stream_keeps_reserve_receiver_started_with_and_adds_learned_extra() {
-        for (extra, shift) in [(0.0, None), (0.4, Some(-0.4))] {
+        for (extra, shift) in [(0.0, None), (RISE, Some(-RISE))] {
             let mut stream = Stream::new(extra, None);
             assert_eq!(stream.shift(0.6, BEAT * 3), shift);
             assert_eq!(stream.control.learned(), Some(Lesson::Start(0.6)));
@@ -204,7 +210,7 @@ mod tests {
     #[test]
     fn only_break_soon_after_another_adds_to_reserve() {
         for (calm, back, lesson) in [
-            (STEADY / 2, 0.6, Some(Lesson::Extra(RISE))),
+            (STEADY / 2, 0.7, Some(Lesson::Extra(RISE))),
             (STEADY + BEAT * 9, 0.8, None),
         ] {
             let mut stream = Stream::new(0.0, None);
@@ -236,12 +242,30 @@ mod tests {
             (EARLY * 2, Some(Lesson::Extra(RISE))),
         ] {
             let mut stream = Stream::new(0.0, broken);
+            stream.now = broken.unwrap_or(stream.now);
             assert_eq!(stream.shift(0.6, length), None);
             stream.control.learned();
             stream.control.fail(stream.now);
             assert_eq!(stream.control.learned(), lesson);
             broken = stream.control.broken();
         }
+    }
+
+    #[test]
+    fn break_told_twice_adds_to_reserve_once() {
+        let mut stream = Stream::new(0.0, None);
+        assert_eq!(stream.shift(0.6, EARLY * 2), None);
+        for (pause, risen) in [
+            (BEAT, false),
+            (BEAT, false),
+            (SAME * 6, true),
+            (BEAT, false),
+            (SAME * 6, true),
+        ] {
+            stream.now += pause;
+            assert_eq!(stream.control.fail(stream.now).is_some(), risen);
+        }
+        assert_eq!(stream.control.learned(), Some(Lesson::Extra(2.0 * RISE)));
     }
 
     #[test]

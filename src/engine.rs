@@ -19,7 +19,7 @@ const SHARP: Duration = Duration::from_millis(150);
 const REST: Duration = Duration::from_millis(750);
 const TOUCH: Duration = Duration::from_millis(100);
 const LOOK: u32 = 20;
-const MISSES: u32 = 2;
+const HUSH: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Status {
@@ -148,8 +148,9 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
     }
     let title = settings::title();
     renderer.play(&uri, mime, &title)?;
+    let link = renderer.link();
     let known = |measures: &Measures| {
-        let measured = measures.all(&renderer.id);
+        let measured = measures.all(&link);
         renderer
             .adapter
             .reserve(tape.format, &measured)
@@ -165,16 +166,20 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
         *shared.broken.lock().unwrap() = control.broken();
         match control.learned() {
             Some(Lesson::Start(lag)) if anew || start.is_none_or(|start| lag < start) => {
-                settings::START.keep(&renderer.id, tape.format, lag)
+                settings::START.keep(&link, tape.format, lag)
             }
-            Some(Lesson::Extra(extra)) => settings::EXTRA.keep(&renderer.id, tape.format, extra),
+            Some(Lesson::Extra(extra)) => settings::EXTRA.keep(&link, tape.format, extra),
             _ => Ok(()),
         }
     };
     while !tape.closed() && !tape.lost() {
-        if tape.deaf() {
-            control.fail(Instant::now());
+        if tape.faltered() {
+            if let Some(rise) = control.fail(Instant::now()) {
+                tape.shift(-rise);
+            }
             keep(&mut control)?;
+        }
+        if tape.deaf() {
             shared.claim(&renderer.id);
             return Ok(());
         }
@@ -228,19 +233,22 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
 }
 
 fn guard(renderer: &Renderer, tape: &Tape) {
-    let (mut proved, mut misses) = (false, 0);
+    let (mut proved, mut silent) = (false, None);
     while !tape.closed() {
-        sleep(WAIT);
+        sleep(WATCH);
         if !tape.loud() {
-            misses = 0;
+            silent = None;
             continue;
         }
         match renderer.sounding() {
-            Ok(true) => (proved, misses) = (true, 0),
-            Ok(false) if proved => misses += 1,
+            Ok(true) => (proved, silent) = (true, None),
+            Ok(false) if proved && silent.is_none() => {
+                silent = Some(Instant::now());
+                tape.falter();
+            }
             _ => {}
         }
-        if misses == MISSES {
+        if silent.is_some_and(|since| since.elapsed() > HUSH) {
             return tape.deafen();
         }
     }
