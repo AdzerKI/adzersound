@@ -1,6 +1,7 @@
 use crate::discovery::Found;
 use crate::engine::{Shared, Status};
 use crate::format::{DEPTHS, Format, RATES, STEPS};
+use crate::lag::STEP;
 use crate::palette::COLOURS;
 use crate::text::LANGUAGES;
 use crate::{Result, endpoint, prompt, route, settings, window};
@@ -27,6 +28,7 @@ enum Choice {
     Quality(Format),
     Rate(u32),
     Bits(u16),
+    Nudge(i32),
     Retune,
     Title(String),
     OwnTitle,
@@ -172,9 +174,14 @@ impl<'a> Panel<'a> {
         let quality = Submenu::new(text.quality, true);
         quality.append_items(&entries(&steps))?;
         quality.append_items(&[&PredefinedMenuItem::separator(), &custom])?;
+        let nudges = [1, -1].map(|steps| {
+            let label = text.step(steps as f64 * STEP);
+            check(&label, Choice::Nudge(steps))
+        });
         let retune = check(text.retune, Choice::Retune);
         let delay = Submenu::new(text.delay, true);
-        delay.append(&retune.0)?;
+        delay.append_items(&entries(&nudges))?;
+        delay.append_items(&[&PredefinedMenuItem::separator(), &retune.0])?;
         let titles = self.places.titles.iter();
         let titles: Vec<_> = titles
             .map(|title| check(title, Choice::Title(title.clone())))
@@ -219,6 +226,7 @@ impl<'a> Panel<'a> {
             steps,
             rates,
             depths,
+            nudges.to_vec(),
             titles,
             colours,
             languages,
@@ -245,6 +253,10 @@ impl<'a> Panel<'a> {
             Choice::Quality(format) => settings::set_format(*format),
             Choice::Rate(rate) => settings::set_format(Format::new(*rate, settings::format().bits)),
             Choice::Bits(bits) => settings::set_format(Format::new(settings::format().rate, *bits)),
+            Choice::Nudge(steps) => {
+                self.shared.nudge(*steps);
+                Ok(())
+            }
             Choice::Retune => {
                 let receiver = settings::receiver().ok_or("no receiver")?;
                 settings::forget_delay(&receiver.id)?;
@@ -289,6 +301,9 @@ impl<'a> Panel<'a> {
         let format = settings::format();
         let output = endpoint::current().unwrap_or_default();
         for (item, choice) in &self.items {
+            if let Choice::Nudge(steps) = choice {
+                item.set_enabled(self.shared.nudgeable(*steps));
+            }
             item.set_checked(match choice {
                 Choice::Output(id) => *id == output,
                 Choice::Receiver(id) => on && receiver.as_ref().is_some_and(|it| it.id == *id),
@@ -300,7 +315,7 @@ impl<'a> Panel<'a> {
                 Choice::Language(code) => *code == text.code,
                 Choice::Autostart => settings::autostart(),
                 Choice::Connect => settings::connect(),
-                Choice::Retune | Choice::OwnTitle | Choice::Exit => false,
+                Choice::Nudge(_) | Choice::Retune | Choice::OwnTitle | Choice::Exit => false,
             });
         }
         let icon = if matches!(status, Status::Playing(_)) {

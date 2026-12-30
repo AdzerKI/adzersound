@@ -14,6 +14,7 @@ const PACE: f64 = 0.003;
 const GAIN: f64 = 2.0 * PACE;
 const LEARN: f64 = PACE * PACE;
 pub const LIMIT: f64 = 0.001;
+pub const STEP: f64 = 0.1;
 
 #[derive(Debug, PartialEq)]
 pub enum Step {
@@ -62,6 +63,21 @@ impl Control {
         self.goal = Some(raised);
         self.seen.clear();
         Some(raised - goal)
+    }
+
+    pub fn nudge(&mut self, steps: i32) -> Option<f64> {
+        let goal = self.goal?;
+        let extra = (self.extra + steps as f64 * STEP).max(0.0);
+        let change = extra - self.extra;
+        self.extra = extra;
+        self.goal = Some(goal + change);
+        self.lesson = Some(Lesson::Extra(extra));
+        self.seen.clear();
+        Some(change)
+    }
+
+    pub fn spare(&self) -> bool {
+        self.extra > STEP / 2.0
     }
 
     pub fn broken(&self) -> Option<Instant> {
@@ -230,6 +246,24 @@ mod tests {
             assert_eq!(stream.shift(1.4, BEAT * 7), Some(back));
             assert_eq!(stream.control.learned(), lesson);
         }
+    }
+
+    #[test]
+    fn nudge_moves_extra_at_once_but_never_below_reserve_of_receiver() {
+        let mut stream = Stream::new(0.0, None);
+        assert_eq!(stream.control.nudge(1), None);
+        assert_eq!(stream.shift(0.6, EARLY * 2), None);
+        for (steps, change, extra) in [(2, 0.2, 0.2), (-1, -0.1, 0.1), (-3, -0.1, 0.0)] {
+            let moved = stream.control.nudge(steps).unwrap();
+            assert!((moved - change).abs() < 1e-9, "{moved}");
+            let Some(Lesson::Extra(learned)) = stream.control.learned() else {
+                panic!("extra is not learned")
+            };
+            assert!((learned - extra).abs() < 1e-9, "{learned}");
+            assert_eq!(stream.control.spare(), extra > 0.0);
+            assert_eq!(stream.shift(0.6 + extra, EARLY), None);
+        }
+        assert_eq!(stream.control.broken(), None);
     }
 
     #[test]

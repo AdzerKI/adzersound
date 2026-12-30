@@ -7,7 +7,7 @@ use crate::stream::{self, PATH};
 use crate::tape::{LOST, Tape};
 use crate::upnp::Renderer;
 use crate::{Result, capture, route, settings};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{sleep, spawn};
 use std::time::{Duration, Instant};
@@ -43,6 +43,8 @@ pub struct Shared {
     chosen: AtomicBool,
     anew: AtomicBool,
     leaving: AtomicBool,
+    steps: AtomicI32,
+    spare: AtomicBool,
 }
 
 impl Shared {
@@ -51,7 +53,17 @@ impl Shared {
     }
 
     pub fn retune(&self) {
+        self.steps.store(0, Ordering::Relaxed);
         self.anew.store(true, Ordering::Relaxed);
+    }
+
+    pub fn nudge(&self, steps: i32) {
+        self.steps.fetch_add(steps, Ordering::Relaxed);
+    }
+
+    pub fn nudgeable(&self, steps: i32) -> bool {
+        let playing = matches!(self.status(), Status::Playing(Some(_)));
+        playing && (steps > 0 || self.spare.load(Ordering::Relaxed))
     }
 
     pub fn leave(&self) {
@@ -241,6 +253,15 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
                     Step::Shift(excess) => tape.shift(excess),
                 }
                 keep(&mut control)?;
+                let steps = shared.steps.load(Ordering::Relaxed);
+                if steps != 0
+                    && let Some(change) = control.nudge(steps)
+                {
+                    shared.steps.fetch_sub(steps, Ordering::Relaxed);
+                    tape.shift(-change);
+                    keep(&mut control)?;
+                }
+                shared.spare.store(control.spare(), Ordering::Relaxed);
                 if let Some(lag) = control.lag()
                     && shown.is_none_or(|shown: f64| (shown - lag).abs() > CHANGE)
                 {

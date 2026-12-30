@@ -135,6 +135,11 @@ impl Text {
         format!("{} {}", self.number(&format!("{value:.1}")), self.second)
     }
 
+    pub fn step(&self, value: f64) -> String {
+        let number = format!("{value:+.1}").replace('-', "−");
+        format!("{} {}", self.number(&number), self.second)
+    }
+
     pub fn sound(&self, format: Format, lag: Option<f64>) -> String {
         let sound = format!("{} {}", self.bits(format.bits), self.hertz(format.rate));
         match lag {
@@ -155,11 +160,12 @@ mod tests {
     #[test]
     fn sound_is_named_with_units_and_decimal_point_of_language() {
         let format = Format::new(44_100, 16);
-        for (text, expected) in LANGUAGES.iter().zip([
-            "16 bit 44.1 kHz, delay 0.6 s",
-            "16 бит 44,1 кГц, задержка 0,6 с",
+        for (text, (sound, more, less)) in LANGUAGES.iter().zip([
+            ("16 bit 44.1 kHz, delay 0.6 s", "+0.1 s", "−0.1 s"),
+            ("16 бит 44,1 кГц, задержка 0,6 с", "+0,1 с", "−0,1 с"),
         ]) {
-            assert_eq!(text.sound(format, Some(0.6)), expected);
+            assert_eq!(text.sound(format, Some(0.6)), sound);
+            assert_eq!([text.step(0.1), text.step(-0.1)], [more, less]);
         }
     }
 }
