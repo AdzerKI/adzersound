@@ -45,44 +45,13 @@ About once a second the program asks the receiver how much it has played. The di
 
 A receiver gathers a small reserve of sound before it starts to play, and the program remembers this reserve. Right after power-on it can be several times larger than usual. The program then starts the stream once more, and the delay is back to normal.
 
-If the sound breaks twice within 10 minutes, the reserve is too small. This happens over Wi-Fi when the connection stalls for a moment. The program adds 0.1 seconds and repeats this until the breaks stop. It remembers the reserve for each quality, separately for the cable and for Wi-Fi.
+If the sound breaks twice within 10 minutes, the reserve is too small. This happens over Wi-Fi when the connection stalls for a moment. The program adds 0.2 seconds and repeats this until the breaks stop. It remembers the reserve for each quality, separately for the cable and for Wi-Fi.
 
 A receiver may take complete silence for a lost signal. In pauses, 16 and 24 bit streams therefore carry a very quiet 10 Hz tone, which people can't hear. There is no tone under the music.
 
-## Adding a receiver
+## Contributing
 
-Everything common to UPnP receivers is in the core. What is special about a brand is in its own folder in `src/receivers`, see [`denon`](src/receivers/denon/mod.rs) for an example.
-
-A receiver without a folder also plays when you choose it in the menu. But the program doesn't know whether it is busy with a TV or a game console, so it won't take the receiver again by itself after a break.
-
-To add a brand:
-
-1. Create `src/receivers/<brand>/mod.rs` with a type that implements the `Adapter` trait from [`src/receivers/mod.rs`](src/receivers/mod.rs).
-2. Add `mod <brand>;` and the type to the `ADAPTERS` list in `src/receivers/mod.rs`.
-
-| Method | What it answers |
-|---|---|
-| `serves` | Is this the brand? The name of the manufacturer comes in lower case |
-| `on_network` | Is the receiver on, with its network input selected? |
-| `sounding` | Is there a signal at the input of the receiver? If music plays and there is none, the program starts the stream again |
-| `head` | In what form does it get the sound: the MIME type, the length and the file header. RF64 by default |
-| `reserve` | What delay does a quality need if it hasn't been measured yet? |
-
-Only `serves` is required.
-
-## Adding a language
-
-Copy one of the sets in [`src/text.rs`](src/text.rs), translate it and add it to the `LANGUAGES` list. If a line is missing, the program won't build.
-
-## Building
-
-The program is built on Linux. You need [rustup](https://rustup.rs) and these Debian or Ubuntu packages: `gcc-mingw-w64`, `g++`, `scons`, `zlib1g-dev`, `bzip2`, `curl`, `jq` and `unzip`.
-
-```sh
-scripts/build.sh
-```
-
-The script checks the code, runs the tests and prints the path to the installer, `AdzerSound-Setup.exe`. It downloads NSIS and VB-CABLE itself.
+[CONTRIBUTING.md](CONTRIBUTING.md) shows how to build the program, add a receiver or a language and make your own version.
 
 ## Finding where the sound breaks
 
