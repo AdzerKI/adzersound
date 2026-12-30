@@ -12,7 +12,7 @@ const CHANNELS: &str = "OPINFINS";
 const ACTIVE: char = '2';
 const ANSWER: Duration = Duration::from_millis(400);
 const SHALLOW: u16 = 16;
-const LEAST: f64 = 0.1;
+const LEAST: f64 = 0.3;
 
 pub struct Denon;
 

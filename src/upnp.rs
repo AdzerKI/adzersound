@@ -2,10 +2,12 @@ use crate::Result;
 use crate::receivers::{Adapter, adapter};
 use roxmltree::{Document, Node};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::sync::Arc;
 use std::time::Duration;
 use ureq::Agent;
 
 pub const PATIENCE: Duration = Duration::from_secs(3);
+const HTTP: u16 = 80;
 const RENDERER: &str = "urn:schemas-upnp-org:device:MediaRenderer:";
 const TRANSPORT: &str = "urn:schemas-upnp-org:service:AVTransport:";
 const RENDERING: &str = "urn:schemas-upnp-org:service:RenderingControl:";
@@ -63,10 +65,7 @@ impl Renderer {
             name: need(device, "friendlyName")?.to_owned(),
             location: location.to_owned(),
             adapter: adapter(&maker.to_lowercase()),
-            address: authority(location)
-                .to_socket_addrs()?
-                .next()
-                .ok_or("no receiver address")?,
+            address: address(authority(location))?,
             transport: service(TRANSPORT)?,
             rendering: service(RENDERING)?,
         })
@@ -128,14 +127,25 @@ impl Renderer {
         self.adapter.sounding(self.address.ip())
     }
 
-    pub fn free(&self) -> Result<bool> {
-        if !self.adapter.on_network(self.address.ip())? {
-            return Ok(false);
-        }
+    pub fn free(&self, own: Option<&str>) -> Result<bool> {
+        Ok(self.adapter.on_network(self.address.ip())? && self.idle(own)?)
+    }
+
+    fn idle(&self, own: Option<&str>) -> Result<bool> {
         let state = self.transport.call("GetTransportInfo", "")?;
         let state = value(&state, "CurrentTransportState")?;
-        Ok(!matches!(state.as_str(), "PLAYING" | "TRANSITIONING"))
+        let playing = matches!(state.as_str(), "PLAYING" | "TRANSITIONING");
+        Ok(!playing || own == Some(self.position()?.uri.as_str()))
     }
+}
+
+pub fn settle(mut fresh: Vec<Arc<Renderer>>, place: Option<&str>) -> Vec<Arc<Renderer>> {
+    let away = |it: &Renderer| place != Some(it.location.as_str());
+    fresh.sort_by(|one, other| {
+        (&one.name, &one.id, away(one)).cmp(&(&other.name, &other.id, away(other)))
+    });
+    fresh.dedup_by(|one, other| one.id == other.id);
+    fresh
 }
 
 impl Service {
@@ -204,6 +214,15 @@ fn authority(url: &str) -> &str {
     rest.split('/').next().unwrap_or(rest)
 }
 
+fn address(authority: &str) -> Result<SocketAddr> {
+    let mut found = if authority.contains(':') {
+        authority.to_socket_addrs()?
+    } else {
+        (authority, HTTP).to_socket_addrs()?
+    };
+    Ok(found.next().ok_or("no receiver address")?)
+}
+
 fn join(base: &str, path: &str) -> String {
     if path.contains("://") {
         return path.to_owned();
@@ -228,6 +247,60 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread::spawn;
+
+    fn renderer(location: &str) -> Renderer {
+        Renderer::parse(location, &description("", "/")).unwrap()
+    }
+
+    fn answer(listener: TcpListener, page: String) {
+        for stream in listener.incoming() {
+            let (mut stream, mut asked, mut part) = (stream.unwrap(), Vec::new(), [0; 1024]);
+            while !asked.ends_with(b"</s:Envelope>") {
+                let size = stream.read(&mut part).unwrap();
+                assert!(size > 0, "request is cut");
+                asked.extend_from_slice(&part[..size]);
+            }
+            let size = page.len();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{page}"
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn only_stream_of_another_sender_makes_receiver_busy() {
+        let own = "http://10.0.0.1:5000/windows.wav";
+        for (state, uri, free) in [
+            ("STOPPED", "http://10.0.0.9/song", true),
+            ("PLAYING", "http://10.0.0.9/song", false),
+            ("PLAYING", own, true),
+        ] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let location = format!("http://{}/all.xml", listener.local_addr().unwrap());
+            let page = format!(
+                "<a><CurrentTransportState>{state}</CurrentTransportState>\
+                 <TrackURI>{uri}</TrackURI><RelTime>0:00:07</RelTime></a>"
+            );
+            spawn(move || answer(listener, page));
+            assert_eq!(renderer(&location).idle(Some(own)).unwrap(), free);
+        }
+    }
+
+    #[test]
+    fn receiver_answering_at_two_addresses_stays_at_its_own() {
+        let (cable, wireless) = ("http://10.0.0.2/all.xml", "http://10.0.0.3/all.xml");
+        for own in [cable, wireless] {
+            let fresh = [cable, wireless].map(|place| Arc::new(renderer(place)));
+            let known = settle(fresh.into(), Some(own));
+            assert_eq!(known.len(), 1);
+            assert_eq!(known[0].location, own);
+        }
+    }
 
     fn description(base: &str, folder: &str) -> String {
         format!(

@@ -1,7 +1,7 @@
 use crate::discovery::Found;
 use crate::endpoint::{self, Knob};
 use crate::format::SOURCE;
-use crate::lag::{Control, Lesson, RISE, Step, usual};
+use crate::lag::{Control, Lesson, Step, usual};
 use crate::stream::{self, PATH};
 use crate::tape::{LOST, Tape};
 use crate::upnp::Renderer;
@@ -105,6 +105,9 @@ pub fn run(shared: &Shared, found: &Found) -> Result<()> {
         }
         let status = step(shared, found);
         shared.show(status);
+        if status == Status::Missing {
+            found.seek();
+        }
         sleep(match status {
             Status::Refused => LOST,
             Status::Busy => WAIT,
@@ -130,7 +133,7 @@ fn step(shared: &Shared, found: &Found) -> Status {
         if !directed && (shared.chosen.load(Ordering::Relaxed) || !settings::connect()) {
             return Status::Quiet;
         }
-        match renderer.free() {
+        match renderer.free(settings::stream().as_deref()) {
             Ok(true) => {}
             Ok(false) => return Status::Busy,
             Err(_) => return Status::Missing,
@@ -140,22 +143,27 @@ fn step(shared: &Shared, found: &Found) -> Status {
         }
     }
     shared.choose();
-    match play(&renderer, shared) {
+    match play(&renderer, shared, found) {
         Ok(()) => Status::Quiet,
         Err(_) => Status::Refused,
     }
 }
 
-fn play(renderer: &Arc<Renderer>, shared: &Shared) -> Result<()> {
+fn play(renderer: &Arc<Renderer>, shared: &Shared, found: &Found) -> Result<()> {
     let tape = Arc::new(Tape::new(settings::format()));
     endpoint::tune(SOURCE)?;
     capture::start(tape.clone())?;
-    let outcome = follow(renderer, &tape, shared);
+    let outcome = follow(renderer, &tape, shared, found);
     tape.close();
     outcome
 }
 
-fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result<()> {
+fn follow(
+    renderer: &Arc<Renderer>,
+    tape: &Arc<Tape>,
+    shared: &Shared,
+    found: &Found,
+) -> Result<()> {
     let head = renderer.adapter.head(tape.format);
     let mime = head.mime;
     let port = stream::start(tape.clone(), head)?;
@@ -179,15 +187,12 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
     let start = renderer.adapter.reserve(tape.format, &measured);
     let start = start.map(seconds);
     let least = renderer.adapter.least(tape.format);
-    let extra = settings::EXTRA.own(&link, tape.format);
-    let extra = extra.map_or(least.map_or(0.0, |_| RISE), seconds);
+    let extra = settings::EXTRA.own(&link, tape.format).map(seconds);
     let expected = start.filter(|_| !anew);
     let mut control = Control::new(expected, least, extra, *shared.broken.lock().unwrap());
     let ahead = control.ahead();
     tape.lead(ahead);
-    if least.is_some() {
-        tape.hush();
-    }
+    settings::set_stream(&uri)?;
     renderer.play(&uri, mime, &title)?;
     let (mut trusted, mut shown) = (anew, None);
     let (mut second, mut heard, mut asked) = (None, Instant::now(), Instant::now());
@@ -217,9 +222,14 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
             return again();
         }
         if asked.elapsed() > WATCH {
-            let chosen = settings::receiver().is_some_and(|receiver| receiver.id == renderer.id);
-            if !chosen || shared.leaving.load(Ordering::Relaxed) || !directed() {
+            let chosen = settings::receiver().filter(|receiver| receiver.id == renderer.id);
+            let wanted = !shared.leaving.load(Ordering::Relaxed) && directed();
+            let Some(chosen) = chosen.filter(|_| wanted) else {
                 return renderer.stop();
+            };
+            if chosen.location != renderer.location {
+                shared.claim(&renderer.id);
+                return Ok(());
             }
             let changed = settings::format() != tape.format || settings::title() != title;
             if changed || shared.anew.load(Ordering::Relaxed) {
@@ -241,6 +251,7 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
         }
         let before = heard;
         let Ok(position) = renderer.position() else {
+            found.seek();
             sleep(POLL);
             continue;
         };
@@ -260,10 +271,7 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
                 }
                 match control.observe(lag, heard) {
                     Step::Hold => {}
-                    Step::Ratio(ratio) => {
-                        tape.steer(ratio);
-                        tape.reveal();
-                    }
+                    Step::Ratio(ratio) => tape.steer(ratio),
                     Step::Shift(excess) => tape.shift(excess),
                 }
                 keep(&mut control)?;

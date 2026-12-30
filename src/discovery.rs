@@ -1,8 +1,8 @@
-use crate::upnp::Renderer;
+use crate::upnp::{Renderer, settle};
 use crate::{Result, settings};
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{scope, sleep};
 use std::time::{Duration, Instant};
 
@@ -14,11 +14,29 @@ const ROUND: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Default)]
-pub struct Found(Arc<Mutex<Vec<Arc<Renderer>>>>);
+pub struct Found(Arc<Search>);
+
+#[derive(Default)]
+struct Search {
+    known: Mutex<Vec<Arc<Renderer>>>,
+    sought: Mutex<bool>,
+    call: Condvar,
+}
 
 impl Found {
     pub fn all(&self) -> Vec<Arc<Renderer>> {
-        self.0.lock().unwrap().clone()
+        self.0.known.lock().unwrap().clone()
+    }
+
+    pub fn seek(&self) {
+        *self.0.sought.lock().unwrap() = true;
+        self.0.call.notify_one();
+    }
+
+    fn rest(&self) {
+        let sought = self.0.sought.lock().unwrap();
+        let waited = self.0.call.wait_timeout_while(sought, ROUND, |it| !*it);
+        *waited.unwrap().0 = false;
     }
 
     pub fn pick(&self, id: &str) -> Option<Arc<Renderer>> {
@@ -36,13 +54,15 @@ impl Found {
             }
             places.extend(search());
             self.refresh(&places);
-            let missing = settings::receiver().is_none_or(|it| self.pick(&it.id).is_none());
-            sleep(if missing { RETRY } else { ROUND });
+            sleep(RETRY);
+            if settings::receiver().is_some_and(|it| self.pick(&it.id).is_some()) {
+                self.rest();
+            }
         }
     }
 
     fn refresh(&self, places: &HashSet<String>) {
-        let mut fresh: Vec<Arc<Renderer>> = scope(|scope| {
+        let fresh: Vec<Arc<Renderer>> = scope(|scope| {
             let reads: Vec<_> = places
                 .iter()
                 .map(|place| scope.spawn(|| Renderer::read(place)))
@@ -52,15 +72,15 @@ impl Found {
                 .filter_map(|read| read.join().ok()?.ok().map(Arc::new))
                 .collect()
         });
-        fresh.sort_by(|one, other| (&one.name, &one.id).cmp(&(&other.name, &other.id)));
-        fresh.dedup_by(|one, other| one.id == other.id);
-        if let Some(chosen) = settings::receiver()
-            && let Some(moved) = fresh.iter().find(|known| known.id == chosen.id)
+        let chosen = settings::receiver();
+        let place = chosen.as_ref().map(|chosen| chosen.location.as_str());
+        *self.0.known.lock().unwrap() = settle(fresh, place);
+        if let Some(chosen) = &chosen
+            && let Some(moved) = self.pick(&chosen.id)
             && moved.location != chosen.location
         {
-            let _ = settings::set_receiver(moved);
+            let _ = settings::set_receiver(&moved);
         }
-        *self.0.lock().unwrap() = fresh;
     }
 }
 

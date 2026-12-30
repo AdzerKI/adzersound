@@ -27,8 +27,6 @@ struct State {
     pause: usize,
     cutting: bool,
     rising: bool,
-    hushed: bool,
-    quiet: bool,
     ratio: f64,
     fed: Instant,
     joined: bool,
@@ -75,8 +73,6 @@ impl Tape {
             pause: 0,
             cutting: false,
             rising: true,
-            hushed: false,
-            quiet: false,
             ratio: 1.0,
             fed: Instant::now() + OPENING,
             joined: false,
@@ -144,7 +140,6 @@ impl Tape {
                 let gone = state.skip.min(state.frames.len());
                 state.frames.drain(..gone);
                 state.skip -= gone;
-                state.quiet &= gone == 0;
                 state.cutting = state.skip + state.pause > 0;
                 state.fed = Instant::now();
                 let due = state.held.saturating_sub(state.pause) + BLOCK;
@@ -167,11 +162,8 @@ impl Tape {
         }
         let mut frames: Vec<Frame> = state.frames.drain(..BLOCK).collect();
         let falling = state.skip + state.pause > 0;
-        if state.quiet {
-            frames.fill([0.0; 2]);
-        }
         fade(&mut frames, state.rising, falling);
-        state.rising = falling || state.quiet;
+        state.rising = falling;
         state.cutting = falling;
         Some(Block {
             frames,
@@ -203,7 +195,6 @@ impl Tape {
         state.pause = state.lead;
         state.cutting = state.lead > 0;
         state.rising = true;
-        state.quiet = state.hushed;
         state.ratio = 1.0;
         state.lag = None;
         state.joined = true;
@@ -218,14 +209,6 @@ impl Tape {
 
     pub fn lead(&self, seconds: f64) {
         self.state().lead = frames(seconds).next_multiple_of(BLOCK);
-    }
-
-    pub fn hush(&self) {
-        self.state().hushed = true;
-    }
-
-    pub fn reveal(&self) {
-        self.state().quiet = false;
     }
 
     pub fn release(&self) {
@@ -339,26 +322,6 @@ mod tests {
             assert!(first == 0.0 && last > 0.99);
         });
         assert_eq!(level(tape.take().unwrap()), [1.0, 1.0]);
-    }
-
-    #[test]
-    fn hushed_opening_is_silence_until_cut_or_reveal() {
-        let seconds = BLOCK as f64 / SOURCE as f64;
-        for (skip, expected) in [(seconds, [0.0, 0.0, 1.0]), (0.0, [0.0, 1.0, 1.0])] {
-            let tape = Tape::new(FORMAT);
-            tape.hush();
-            tape.rewind();
-            tape.record(&[[1.0; 2]; BLOCK * 5]);
-            let levels = [0, 1, 2].map(|turn| {
-                if turn == 1 && skip > 0.0 {
-                    tape.shift(skip);
-                } else if turn == 1 {
-                    tape.reveal();
-                }
-                tape.take().unwrap().frames[BLOCK - 1][0].round()
-            });
-            assert_eq!(levels, expected);
-        }
     }
 
     #[test]

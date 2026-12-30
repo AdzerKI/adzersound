@@ -23,6 +23,7 @@ const OUTPUT: &str = "Output";
 const RECEIVER: &str = "Receiver";
 const RECEIVER_NAME: &str = "ReceiverName";
 const LOCATION: &str = "ReceiverLocation";
+const STREAM: &str = "Stream";
 
 pub struct Receiver {
     pub id: String,
@@ -192,6 +193,14 @@ pub fn set_receiver(receiver: &Renderer) -> Result<()> {
     home.set_string(LOCATION, &receiver.location)?;
     home.set_string(RECEIVER_NAME, &receiver.name)?;
     Ok(home.set_string(RECEIVER, &receiver.id)?)
+}
+
+pub fn stream() -> Option<String> {
+    CURRENT_USER.open(HOME).ok()?.get_string(STREAM).ok()
+}
+
+pub fn set_stream(uri: &str) -> Result<()> {
+    Ok(CURRENT_USER.create(HOME)?.set_string(STREAM, uri)?)
 }
 
 pub fn connect() -> bool {
