@@ -4,10 +4,13 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
 Add-Type -Namespace AdzerSound -Name Screen -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, int[] sides);
+[DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr window, IntPtr part, IntPtr region, uint flags);
+[DllImport("dwmapi.dll")] public static extern int DwmFlush();
 [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr canvas, uint flags);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr sender, IntPtr control);
 '@
 $perMonitor = [IntPtr]-4
+$wholeNow = 0x0185
 $fullContent = 2
 $command = 0x0111
 $next = 1
@@ -34,6 +37,8 @@ function Save-Window([string]$path) {
     $image = [Drawing.Bitmap]::new($sides[2] - $sides[0], $sides[3] - $sides[1])
     $pen = [Drawing.Graphics]::FromImage($image)
     $canvas = $pen.GetHdc()
+    [void][AdzerSound.Screen]::RedrawWindow($run.MainWindowHandle, [IntPtr]::Zero, [IntPtr]::Zero, $wholeNow)
+    [void][AdzerSound.Screen]::DwmFlush()
     [void][AdzerSound.Screen]::PrintWindow($run.MainWindowHandle, $canvas, $fullContent)
     $pen.ReleaseHdc($canvas)
     $image.Save($path, [Drawing.Imaging.ImageFormat]::Png)
