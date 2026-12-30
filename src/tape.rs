@@ -11,7 +11,7 @@ pub const BLOCK: usize = SOURCE as usize * 12 / 1000;
 const OPENING: Duration = Duration::from_secs(12);
 const GAP: Duration = Duration::from_millis(250);
 pub const AUDIBLE: f32 = 0.01;
-const MUTED: u64 = 10;
+const MUTED: u64 = 15;
 
 pub struct Tape {
     pub format: Format,

@@ -8,6 +8,7 @@ const NEAR: f64 = 0.15;
 const SLACK: f64 = 0.3;
 const SHARE: f64 = 0.5;
 const SAME: Duration = Duration::from_secs(10);
+const CALM: Duration = Duration::from_secs(4);
 const PACE: f64 = 0.003;
 const GAIN: f64 = 2.0 * PACE;
 const LEARN: f64 = PACE * PACE;
@@ -41,6 +42,7 @@ pub struct Control {
     broken: Option<Instant>,
     lowered: bool,
     tried: Option<Instant>,
+    moved: Option<Instant>,
     seen: VecDeque<f64>,
 }
 
@@ -67,6 +69,7 @@ impl Control {
             broken,
             lowered: extra.is_none() && least.is_some(),
             tried: None,
+            moved: None,
             seen: VecDeque::new(),
         }
     }
@@ -102,8 +105,10 @@ impl Control {
         self.goal
     }
 
-    pub fn settled(&self) -> bool {
-        self.goal.is_some() && self.uncut.is_none()
+    pub fn settled(&self, now: Instant) -> bool {
+        let still = self.moved.is_some_and(|moved| now - moved > CALM);
+        let mut last = self.goal.iter().zip(self.seen.back());
+        self.uncut.is_none() && still && last.any(|(goal, lag)| usual(*lag, *goal))
     }
 
     pub fn spare(&self) -> bool {
@@ -161,8 +166,10 @@ impl Control {
             }
         };
         self.goal = Some(goal);
+        self.moved.get_or_insert(now);
         let excess = lag - goal;
         if excess.abs() > reach {
+            self.moved = Some(now);
             self.seen.clear();
             return Step::Shift(excess);
         }
@@ -306,16 +313,24 @@ mod tests {
     }
 
     #[test]
-    fn reserve_cut_at_once_goes_down_with_first_known_lag() {
+    fn reserve_cut_at_once_settles_only_after_receiver_holds_it() {
         let mut stream = Stream {
             control: Control::new(None, Some(1.4), Duration::ZERO, None, RISE, None),
             now: Instant::now(),
         };
+        let settled = |stream: &Stream| stream.control.settled(stream.now);
         assert_eq!(stream.shift(2.3, BEAT * 2), None);
-        assert!(!stream.control.settled());
         assert_eq!(stream.shift(2.3, BEAT), Some(0.9));
-        assert!(stream.control.settled());
         assert_eq!(stream.control.learned(), Some(Lesson::Start(2.3)));
+        assert_eq!(stream.shift(1.4, BEAT * 3), None);
+        assert!(!settled(&stream));
+        assert_eq!(stream.shift(2.4, BEAT * 3), None);
+        assert!(!settled(&stream));
+        assert_eq!(stream.shift(2.4, BEAT * 2), Some(0.8));
+        assert_eq!(stream.shift(1.6, CALM - BEAT), None);
+        assert!(!settled(&stream));
+        assert_eq!(stream.shift(1.6, BEAT * 2), None);
+        assert!(settled(&stream));
     }
 
     #[test]

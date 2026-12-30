@@ -319,7 +319,7 @@ fn follow(
                     Step::Ratio(ratio) => tape.steer(ratio),
                     Step::Shift(excess) => tape.shift(excess),
                 }
-                if control.settled() {
+                if control.settled(heard) {
                     tape.sound();
                 }
                 keep(&mut control)?;
