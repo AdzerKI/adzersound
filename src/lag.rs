@@ -3,12 +3,12 @@ use std::time::{Duration, Instant};
 
 const WINDOW: usize = 7;
 const SETTLED: usize = 3;
+const SURE: usize = 2;
 const STEADY: Duration = Duration::from_secs(600);
 const NEAR: f64 = 0.15;
 const SLACK: f64 = 0.3;
 const SHARE: f64 = 0.5;
 const SAME: Duration = Duration::from_secs(10);
-const CALM: Duration = Duration::from_secs(4);
 const PACE: f64 = 0.003;
 const GAIN: f64 = 2.0 * PACE;
 const LEARN: f64 = PACE * PACE;
@@ -85,13 +85,15 @@ impl Control {
         Some(raised - goal)
     }
 
-    pub fn nudge(&mut self, steps: i32) -> Option<f64> {
+    pub fn nudge(&mut self, steps: i32, now: Instant) -> Option<f64> {
         let goal = self.goal?;
         let extra = (self.extra + steps as f64 * STEP).max(0.0);
         let change = extra - self.extra;
         self.extra = extra;
         self.goal = Some(goal + change);
-        self.lowered |= change < 0.0;
+        if change < 0.0 {
+            (self.lowered, self.moved) = (true, Some(now));
+        }
         self.lesson = Some(Lesson::Extra(extra));
         self.seen.clear();
         Some(change)
@@ -103,13 +105,6 @@ impl Control {
 
     pub fn goal(&self) -> Option<f64> {
         self.goal
-    }
-
-    pub fn settled(&self, now: Instant) -> bool {
-        let moved = self.moved.or(self.begun);
-        let still = moved.is_some_and(|moved| now - moved > CALM);
-        let mut last = self.goal.iter().zip(self.seen.back());
-        self.uncut.is_none() && still && last.any(|(goal, lag)| usual(*lag, *goal))
     }
 
     pub fn spare(&self) -> bool {
@@ -136,6 +131,9 @@ impl Control {
         }
         if self.seen.len() < SETTLED {
             return Step::Hold;
+        }
+        if self.stalled() {
+            self.seen.drain(..self.seen.len() - SURE);
         }
         let lag = self.median();
         let least = self.uncut.take_if(|_| now - begun > self.early);
@@ -179,6 +177,12 @@ impl Control {
             self.tried = Some(now);
         }
         Step::Ratio(1.0 - self.slowdown(excess))
+    }
+
+    fn stalled(&self) -> bool {
+        let goal = self.goal.filter(|_| self.uncut.is_none());
+        let mut last = self.seen.iter().rev().take(SURE);
+        goal.is_some_and(|goal| last.all(|&lag| !usual(lag, goal)))
     }
 
     fn slowdown(&mut self, excess: f64) -> f64 {
@@ -310,7 +314,7 @@ mod tests {
             assert_eq!(stream.shift(4.0, EARLY / 2), None);
             assert_eq!(stream.shift(4.0, BEAT * 3), Some(cut));
             assert_eq!(stream.control.broken(), None);
-            stream.control.nudge(-100);
+            stream.control.nudge(-100, stream.now);
             assert!((stream.control.goal().unwrap() - 0.3).abs() < 1e-9);
             assert!(!stream.control.spare());
         }
@@ -327,37 +331,36 @@ mod tests {
     }
 
     #[test]
-    fn reserve_cut_at_once_settles_only_after_receiver_holds_it() {
+    fn reserve_cut_at_once_goes_down_with_first_known_lag_and_soon_after_break() {
         let mut stream = Stream {
             control: Control::new(None, Some(1.4), Duration::ZERO, None, RISE, None),
             now: Instant::now(),
         };
-        let settled = |stream: &Stream| stream.control.settled(stream.now);
         assert_eq!(stream.shift(2.3, BEAT * 2), None);
         assert_eq!(stream.shift(2.3, BEAT), Some(0.9));
         assert_eq!(stream.control.learned(), Some(Lesson::Start(2.3)));
         assert_eq!(stream.shift(1.4, BEAT * 3), None);
-        assert!(!settled(&stream));
-        assert_eq!(stream.shift(2.4, BEAT * 3), None);
-        assert!(!settled(&stream));
-        assert_eq!(stream.shift(2.4, BEAT * 2), Some(0.8));
-        assert_eq!(stream.shift(1.6, CALM - BEAT), None);
-        assert!(!settled(&stream));
-        assert_eq!(stream.shift(1.6, BEAT * 2), None);
-        assert!(settled(&stream));
+        assert_eq!(stream.shift(2.4, BEAT * 2), None);
+        assert_eq!(stream.shift(2.4, BEAT), Some(0.8));
     }
 
     #[test]
-    fn every_break_right_after_cut_adds_to_known_reserve() {
+    fn every_break_right_after_cut_or_step_down_adds_to_known_reserve() {
         let mut stream = Stream {
             control: Control::new(None, Some(1.4), Duration::ZERO, Some(RISE), RISE, None),
             now: Instant::now(),
         };
-        for (lag, cut, goal) in [(2.7, 1.1, 1.6), (2.6, 0.8, 1.8), (2.8, 0.8, 2.0)] {
-            assert_eq!(stream.shift(lag, BEAT * 6), Some(cut));
-            assert!((stream.control.goal().unwrap() - goal).abs() < 1e-9);
-            assert_eq!(stream.shift(goal, BEAT * 3), None);
+        let goal = |stream: &Stream| (stream.control.goal().unwrap() * 10.0).round() / 10.0;
+        for (lag, cut, held) in [(2.7, 1.1, 1.6), (2.6, 0.8, 1.8), (2.8, 0.8, 2.0)] {
+            assert_eq!(stream.shift(lag, BEAT * 3), Some(cut));
+            assert_eq!(goal(&stream), held);
+            assert_eq!(stream.shift(held, BEAT * 3), None);
         }
+        assert_eq!(stream.shift(2.0, SAME * 2), None);
+        stream.control.nudge(-1, stream.now);
+        assert_eq!(stream.shift(1.9, BEAT * 3), None);
+        assert_eq!(stream.shift(2.9, BEAT * 3), Some(0.8));
+        assert_eq!(goal(&stream), 2.1);
     }
 
     #[test]
@@ -392,7 +395,7 @@ mod tests {
             };
             assert_eq!(stream.shift(3.0, EARLY), None);
             assert!(stream.shift(3.0, BEAT * 3).is_some());
-            stream.control.nudge(steps);
+            stream.control.nudge(steps, stream.now);
             assert_eq!(stream.shift(0.3, calm), None);
             stream.control.learned();
             assert_eq!(stream.shift(1.3, BEAT * 7), None);
@@ -404,10 +407,10 @@ mod tests {
     #[test]
     fn nudge_moves_extra_at_once_but_never_below_reserve_of_receiver() {
         let mut stream = Stream::new(0.0, None);
-        assert_eq!(stream.control.nudge(1), None);
+        assert_eq!(stream.control.nudge(1, stream.now), None);
         assert_eq!(stream.shift(0.6, EARLY * 2), None);
         for (steps, change, extra) in [(2, 0.2, 0.2), (-1, -0.1, 0.1), (-3, -0.1, 0.0)] {
-            let moved = stream.control.nudge(steps).unwrap();
+            let moved = stream.control.nudge(steps, stream.now).unwrap();
             assert!((moved - change).abs() < 1e-9, "{moved}");
             let Some(Lesson::Extra(learned)) = stream.control.learned() else {
                 panic!("extra is not learned")

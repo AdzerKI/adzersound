@@ -234,9 +234,6 @@ fn follow(
     let mut control = Control::new(expected, least, wait, extra, rise, broken);
     let ahead = control.ahead();
     tape.lead(ahead);
-    if least.is_some() && early.is_none() {
-        tape.mute();
-    }
     settings::set_stream(&uri)?;
     renderer.play(&uri, mime, &title)?;
     let (mut trusted, mut shown) = (anew, None);
@@ -285,7 +282,7 @@ fn follow(
         }
         let steps = shared.steps.load(Ordering::Relaxed);
         if steps != 0
-            && let Some(change) = control.nudge(steps)
+            && let Some(change) = control.nudge(steps, Instant::now())
         {
             shared.steps.fetch_sub(steps, Ordering::Relaxed);
             tape.shift(-change);
@@ -318,9 +315,6 @@ fn follow(
                     Step::Hold => {}
                     Step::Ratio(ratio) => tape.steer(ratio),
                     Step::Shift(excess) => tape.shift(excess),
-                }
-                if control.settled(heard) {
-                    tape.sound();
                 }
                 keep(&mut control)?;
                 shared.spare.store(control.spare(), Ordering::Relaxed);

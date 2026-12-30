@@ -11,7 +11,6 @@ pub const BLOCK: usize = SOURCE as usize * 12 / 1000;
 const OPENING: Duration = Duration::from_secs(12);
 const GAP: Duration = Duration::from_millis(250);
 pub const AUDIBLE: f32 = 0.01;
-const MUTED: u64 = 15;
 
 pub struct Tape {
     pub format: Format,
@@ -28,8 +27,6 @@ struct State {
     pause: usize,
     cutting: bool,
     rising: bool,
-    muted: bool,
-    ready: bool,
     ratio: f64,
     fed: Instant,
     joined: bool,
@@ -76,8 +73,6 @@ impl Tape {
             pause: 0,
             cutting: false,
             rising: true,
-            muted: false,
-            ready: false,
             ratio: 1.0,
             fed: Instant::now() + OPENING,
             joined: false,
@@ -167,13 +162,8 @@ impl Tape {
         }
         let mut frames: Vec<Frame> = state.frames.drain(..BLOCK).collect();
         let falling = state.skip + state.pause > 0;
-        let late = state.sent > MUTED * self.format.rate as u64;
-        state.muted &= falling || !(state.ready || late);
-        if state.muted {
-            frames.fill([0.0; 2]);
-        }
         fade(&mut frames, state.rising, falling);
-        state.rising = falling || state.muted;
+        state.rising = falling;
         state.cutting = falling;
         Some(Block {
             frames,
@@ -224,14 +214,6 @@ impl Tape {
     pub fn release(&self) {
         self.state().held = 0;
         self.ready.notify_one();
-    }
-
-    pub fn mute(&self) {
-        self.state().muted = true;
-    }
-
-    pub fn sound(&self) {
-        self.state().ready = true;
     }
 
     pub fn shift(&self, seconds: f64) {
@@ -340,29 +322,6 @@ mod tests {
             assert!(first == 0.0 && last > 0.99);
         });
         assert_eq!(level(tape.take().unwrap()), [1.0, 1.0]);
-    }
-
-    #[test]
-    fn muted_sound_starts_after_cut_made_in_silence_or_when_cut_is_late() {
-        for sent in [0, MUTED * FORMAT.rate as u64 + 1] {
-            let tape = Tape::new(FORMAT);
-            tape.mute();
-            tape.record(&[[1.0; 2]; BLOCK * 5]);
-            let level = || {
-                let frames = tape.take().unwrap().frames;
-                [frames[0][0], frames[BLOCK - 1][0]]
-            };
-            assert_eq!(level(), [0.0; 2]);
-            if sent == 0 {
-                tape.shift(BLOCK as f64 / SOURCE as f64);
-                tape.sound();
-                assert_eq!(level(), [0.0; 2]);
-            }
-            tape.sent(sent as usize);
-            let [first, last] = level();
-            assert!(first == 0.0 && last > 0.99);
-            assert_eq!(level(), [1.0; 2]);
-        }
     }
 
     #[test]

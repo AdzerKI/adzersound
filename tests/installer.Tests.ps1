@@ -2,6 +2,7 @@ BeforeAll {
     $setup = Convert-Path "$PSScriptRoot/../target/AdzerSound-Setup.exe"
     $program = "$env:ProgramFiles\AdzerSound\AdzerSound.exe"
     $settings = 'HKCU:\Software\AdzerSound'
+    $memory = 'HKEY_CURRENT_USER\Software\AdzerSound\Receivers\uuid:none'
     $autostart = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     $entries = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
     $devices = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\MMDevices\Audio'
@@ -37,7 +38,10 @@ BeforeAll {
     function Uninstall-Program {
         $path, $arguments = (Get-ItemProperty "$entries\AdzerSound").QuietUninstallString -split '(?<=") '
         Invoke-Setup $path.Trim('"') $arguments
-        Wait-Until { -not (Test-Path "$entries\AdzerSound") } 120
+        try { Wait-Until { -not (Test-Path "$entries\AdzerSound") } 120 } catch {
+            Start-Process $program remove -RedirectStandardError "$TestDrive\remove.txt" -Wait
+            throw "$_; remove: $(Get-Content "$TestDrive\remove.txt" -Raw)"
+        }
     }
 
     function Get-Cable {
@@ -57,14 +61,13 @@ BeforeAll {
     }
 
     function Set-Receiver {
-        $receiver = New-Item "$settings\Receivers\uuid:none" -Force
-        $receiver | New-ItemProperty -Name Name -Value 'Living room'
-        $receiver | New-ItemProperty -Name Places -Value 'http://127.0.0.1:9/' -PropertyType MultiString
+        [Microsoft.Win32.Registry]::SetValue($memory, 'Name', 'Living room')
+        [Microsoft.Win32.Registry]::SetValue($memory, 'Places', [string[]]@('http://127.0.0.1:9/'))
         New-ItemProperty $settings Receiver -Value 'uuid:none' -Force
     }
 
     function Get-ReceiverName {
-        (Get-ChildItem "$settings\Receivers").GetValue('Name')
+        [Microsoft.Win32.Registry]::GetValue($memory, 'Name', $null)
     }
 
     function New-Tone([string]$path) {
