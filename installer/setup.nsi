@@ -53,8 +53,8 @@ VIAddVersionKey LegalCopyright "MIT License"
 !insertmacro MUI_LANGUAGE English
 !insertmacro MUI_LANGUAGE Russian
 
-LangString welcome ${LANG_ENGLISH} "${NAME} plays the sound of this computer on a network receiver.$\r$\n$\r$\nIt needs VB-CABLE, a virtual sound device by VB-Audio (vb-cable.com). If the computer doesn't have it, Setup will install it too.$\r$\n$\r$\nVB-CABLE is donationware: if you find it useful, pay the author what you think is right."
-LangString welcome ${LANG_RUSSIAN} "${NAME} выводит звук этого компьютера на сетевой ресивер.$\r$\n$\r$\nДля работы нужно виртуальное звуковое устройство VB-CABLE компании VB-Audio (vb-cable.com). Если на компьютере его нет, оно установится вместе с программой.$\r$\n$\r$\nVB-CABLE распространяется как donationware: если программа вам пригодилась, заплатите автору, сколько считаете нужным."
+LangString welcome ${LANG_ENGLISH} "${NAME} streams Hi-Res sound to AV receivers and other UPnP (DLNA) equipment over the network.$\r$\n$\r$\nVB-CABLE, a virtual sound device by VB-Audio (vb-cable.com), will be installed too if it is missing. It is donationware: you decide how much to pay the author."
+LangString welcome ${LANG_RUSSIAN} "${NAME} выводит звук Hi-Res на AV-ресиверы и другое оборудование с UPnP (DLNA) по сети.$\r$\n$\r$\nВместе с программой установится виртуальное звуковое устройство VB-CABLE компании VB-Audio (vb-cable.com), если его ещё нет. Это donationware: сколько заплатить автору, решаете вы."
 LangString finish ${LANG_ENGLISH} "${NAME} is running. Click the sound wave icon next to the Windows clock and choose the receiver.$\r$\n$\r$\nIf you don't see the icon, look behind the arrow."
 LangString finish ${LANG_RUSSIAN} "Программа ${NAME} запущена. Нажмите на значок со звуковой волной у часов Windows и выберите ресивер.$\r$\n$\r$\nЕсли значка не видно, он за стрелкой."
 LangString desktop ${LANG_ENGLISH} "Create a desktop shortcut"

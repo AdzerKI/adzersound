@@ -14,8 +14,8 @@ Windows-приложение для вывода звука Hi-Res на AV-ре�
 
 ## Требования
 
-- Windows 11, 64 бита
-- AV-ресивер или другое оборудование с UPnP (DLNA) в той же сети, LAN или Wi-Fi; проверен Denon AVR-X1800H
+- Windows 10 или новее, 64 бита
+- AV-ресивер или другое оборудование с UPnP (DLNA) в той же сети, LAN или Wi-Fi; проверено на Denon AVR-X1800H
 - [VB-CABLE](https://vb-cable.com) (donationware) — ставится вместе с программой
 
 ## Установка
