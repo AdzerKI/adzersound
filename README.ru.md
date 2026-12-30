@@ -4,7 +4,7 @@
 
 [English](README.md) | Русский
 
-Программа выводит весь звук Windows на сетевой ресивер в качестве Hi-Res — по кабелю и Wi-Fi.
+Windows-приложение для вывода всего звука компьютера на ресивер по LAN и Wi-Fi в качестве Hi-Res.
 
 ![Меню AdzerSound](assets/menu.png)
 

@@ -4,7 +4,7 @@
 
 English | [Русский](README.ru.md)
 
-Plays all the sound of Windows on a network receiver in Hi-Res quality, over cable or Wi-Fi.
+A Windows app that plays all computer sound on a receiver over LAN or Wi-Fi in Hi-Res quality.
 
 ![AdzerSound menu](assets/menu.png)
 
