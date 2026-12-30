@@ -95,7 +95,7 @@ Describe 'a computer without VB-CABLE' {
         Get-Cable | Should -Be 'CABLE In 16ch: off', 'CABLE Input: on', 'CABLE Output: off'
         $menu | Should -Exist
         (Get-NetFirewallRule -DisplayName AdzerSound).Enabled | Should -Be 'True'
-        Wait-Until { (Get-ItemProperty $autostart).AdzerSound -eq "`"$program`"" }
+        Wait-Until { (Get-ItemProperty $autostart -ErrorAction Ignore).AdzerSound -eq "`"$program`"" }
         (Get-Process AdzerSound).Path | Should -Be $program
     }
 

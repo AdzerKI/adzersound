@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    paths-ignore: ["**.md", assets/menu.png]
   pull_request:
 
 concurrency:
