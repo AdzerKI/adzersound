@@ -61,6 +61,12 @@ fn answer(mut stream: TcpStream, tape: &Tape, head: &Head) -> Result<()> {
     let mut shaped = vec![0.0; resampler.output_frames_max() * 2];
     let mut hum = Hum::new(tape.format.bits);
     while let Some(mut block) = tape.take() {
+        if block.frames.is_empty() {
+            if gone(&stream)? {
+                tape.open(0.0);
+            }
+            continue;
+        }
         hum.fill(&mut block.frames);
         resampler.set_resample_ratio_relative(block.ratio, true)?;
         let count = shape(&mut resampler, &block.frames, &mut shaped)?;
@@ -68,6 +74,16 @@ fn answer(mut stream: TcpStream, tape: &Tape, head: &Head) -> Result<()> {
         tape.sent(count);
     }
     Ok(())
+}
+
+fn gone(stream: &TcpStream) -> Result<bool> {
+    stream.set_nonblocking(true)?;
+    let heard = stream.peek(&mut [0]);
+    stream.set_nonblocking(false)?;
+    Ok(match heard {
+        Ok(size) => size == 0,
+        Err(error) => error.kind() != ErrorKind::WouldBlock,
+    })
 }
 
 fn resampler(rate: u32) -> Result<Async<f32>> {
@@ -127,6 +143,29 @@ mod tests {
         for (sample, level) in sound[sound.len() - 6..].chunks(3).zip([0.5, -0.25]) {
             let value = i32::from_le_bytes([0, sample[0], sample[1], sample[2]]) >> 8;
             assert!((value as f32 / 8_388_607.0 - level).abs() < 1e-3);
+        }
+        tape.close();
+    }
+
+    #[test]
+    fn renderer_that_left_during_hold_gives_way_to_next_request() {
+        let tape = Arc::new(Tape::new(FINEST));
+        tape.fill(BLOCK as f64 / 48_000.0);
+        let port = start(tape.clone(), FINEST.riff()).unwrap();
+        for _ in 0..2 {
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            write!(stream, "GET {PATH} HTTP/1.1\r\nHost: test\r\n\r\n").unwrap();
+            stream.read_exact(&mut [0; 4096]).unwrap();
+            let source = tape.clone();
+            thread::spawn(move || {
+                for _ in 0..50 {
+                    source.record(&[[0.5; 2]; BLOCK]);
+                    thread::sleep(POLL);
+                }
+            });
         }
         tape.close();
     }

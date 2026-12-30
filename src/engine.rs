@@ -22,6 +22,8 @@ const CHANGE: f64 = 0.06;
 const ECHO: Duration = Duration::from_secs(3);
 const HUSH: Duration = Duration::from_secs(5);
 const RETURN: Duration = Duration::from_secs(60);
+const FILL: f64 = 2.8;
+const NOTICE: f64 = 1.3;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Status {
@@ -234,9 +236,12 @@ fn follow(
     let mut control = Control::new(expected, least, wait, extra, rise, broken);
     let ahead = control.ahead();
     tape.lead(ahead);
+    if let Some(goal) = control.goal() {
+        tape.fill(FILL.max(goal + NOTICE));
+    }
     settings::set_stream(&uri)?;
     renderer.play(&uri, mime, &title)?;
-    let (mut trusted, mut shown) = (anew, None);
+    let (mut trusted, mut shown) = (anew || early.is_none(), None);
     let (mut second, mut heard, mut asked) = (None, Instant::now(), Instant::now());
     let keep = |control: &mut Control| {
         *shared.broken.lock().unwrap() = control.broken();
@@ -282,6 +287,7 @@ fn follow(
         }
         let steps = shared.steps.load(Ordering::Relaxed);
         if steps != 0
+            && !tape.holding()
             && let Some(change) = control.nudge(steps, Instant::now())
         {
             shared.steps.fetch_sub(steps, Ordering::Relaxed);
@@ -306,15 +312,19 @@ fn follow(
             if before.elapsed() < SHARP {
                 let lag = tape.head() - at as f64;
                 tape.trail(lag);
-                trusted |= start.map_or(early.is_none(), |start| usual(lag - ahead, start));
+                trusted |= start.is_some_and(|start| usual(lag - ahead, start));
                 if !trusted {
                     shared.retune();
                     return again();
                 }
-                match control.observe(lag, heard) {
-                    Step::Hold => {}
-                    Step::Ratio(ratio) => tape.steer(ratio),
-                    Step::Shift(excess) => tape.shift(excess),
+                if tape.holding() {
+                    tape.open(control.goal().map_or(0.0, |goal| lag - goal));
+                } else {
+                    match control.observe(lag, heard) {
+                        Step::Hold => {}
+                        Step::Ratio(ratio) => tape.steer(ratio),
+                        Step::Shift(excess) => tape.shift(excess),
+                    }
                 }
                 keep(&mut control)?;
                 shared.spare.store(control.spare(), Ordering::Relaxed);

@@ -10,6 +10,8 @@ pub const BLOCK: usize = SOURCE as usize * 12 / 1000;
 
 const OPENING: Duration = Duration::from_secs(12);
 const GAP: Duration = Duration::from_millis(250);
+const HOLD: Duration = Duration::from_secs(4);
+const LOOK: Duration = Duration::from_millis(100);
 pub const AUDIBLE: f32 = 0.01;
 
 pub struct Tape {
@@ -23,6 +25,9 @@ struct State {
     sent: u64,
     lead: usize,
     held: usize,
+    fill: usize,
+    poured: usize,
+    hold: Option<Instant>,
     skip: usize,
     pause: usize,
     cutting: bool,
@@ -62,6 +67,15 @@ pub struct Block {
     pub ratio: f64,
 }
 
+impl Block {
+    fn silence(length: usize, ratio: f64) -> Self {
+        Self {
+            frames: vec![[0.0; 2]; length],
+            ratio,
+        }
+    }
+}
+
 impl Tape {
     pub fn new(format: Format) -> Self {
         let state = State {
@@ -69,6 +83,9 @@ impl Tape {
             sent: 0,
             lead: 0,
             held: 0,
+            fill: 0,
+            poured: 0,
+            hold: None,
             skip: 0,
             pause: 0,
             cutting: false,
@@ -136,6 +153,20 @@ impl Tape {
             if state.closed {
                 return None;
             }
+            if state.poured > 0 {
+                state.poured -= BLOCK;
+                return Some(Block::silence(BLOCK, state.ratio));
+            }
+            if let Some(until) = state.hold {
+                state.frames.clear();
+                state.fed = Instant::now();
+                let left = until.saturating_duration_since(state.fed);
+                if !left.is_zero() {
+                    let waited = self.ready.wait_timeout(state, left.min(LOOK)).unwrap();
+                    return Some(Block::silence(0, waited.0.ratio));
+                }
+                state.hold = None;
+            }
             if state.cutting {
                 let gone = state.skip.min(state.frames.len());
                 state.frames.drain(..gone);
@@ -145,20 +176,13 @@ impl Tape {
                 let due = state.held.saturating_sub(state.pause) + BLOCK;
                 if state.pause > 0 && (state.held == 0 || state.frames.len() >= due) {
                     state.pause -= BLOCK;
-                    return Some(Block {
-                        frames: vec![[0.0; 2]; BLOCK],
-                        ratio: state.ratio,
-                    });
+                    return Some(Block::silence(BLOCK, state.ratio));
                 }
             }
             if !state.cutting && state.frames.len() >= state.held + BLOCK {
                 break;
             }
-            state = self
-                .ready
-                .wait_timeout(state, Duration::from_millis(100))
-                .unwrap()
-                .0;
+            state = self.ready.wait_timeout(state, LOOK).unwrap().0;
         }
         let mut frames: Vec<Frame> = state.frames.drain(..BLOCK).collect();
         let falling = state.skip + state.pause > 0;
@@ -199,12 +223,32 @@ impl Tape {
         state.lag = None;
         state.joined = true;
         state.fed = Instant::now();
+        state.poured = state.fill;
+        state.hold = (state.fill > 0).then(|| state.fed + HOLD);
     }
 
     pub fn head(&self) -> f64 {
         let state = self.state();
-        let waiting = (state.frames.len() + state.pause) as f64 - state.skip as f64;
+        let waiting = match state.hold {
+            Some(_) => state.poured as f64,
+            None => (state.frames.len() + state.pause) as f64 - state.skip as f64,
+        };
         state.sent as f64 / self.format.rate as f64 + waiting / SOURCE as f64
+    }
+
+    pub fn fill(&self, seconds: f64) {
+        self.state().fill = frames(seconds).next_multiple_of(BLOCK);
+    }
+
+    pub fn holding(&self) -> bool {
+        self.state().hold.is_some()
+    }
+
+    pub fn open(&self, seconds: f64) {
+        let mut state = self.state();
+        if state.hold.is_some() {
+            state.hold = Some(Instant::now() + Duration::from_secs_f64(seconds.max(0.0)));
+        }
     }
 
     pub fn lead(&self, seconds: f64) {
@@ -322,6 +366,30 @@ mod tests {
             assert!(first == 0.0 && last > 0.99);
         });
         assert_eq!(level(tape.take().unwrap()), [1.0, 1.0]);
+    }
+
+    #[test]
+    fn fill_goes_at_once_and_sound_is_left_out_until_open() {
+        let tape = Tape::new(FORMAT);
+        let seconds = 2.0 * BLOCK as f64 / SOURCE as f64;
+        tape.fill(seconds);
+        tape.rewind();
+        assert!((tape.head() - seconds).abs() < 1e-9);
+        for _ in 0..2 {
+            assert_eq!(tape.take().unwrap().frames, [[0.0; 2]; BLOCK]);
+        }
+        tape.record(&[[1.0; 2]; BLOCK]);
+        assert!(tape.take().unwrap().frames.is_empty());
+        assert!(tape.holding());
+        tape.open(0.0);
+        scope(|scope| {
+            let next = scope.spawn(|| tape.take().unwrap().frames);
+            sleep(LOOK / 2);
+            tape.record(&[[0.5; 2]; BLOCK]);
+            let sound = next.join().unwrap();
+            assert!(sound[0][0] == 0.0 && (0.49..=0.5).contains(&sound[BLOCK - 1][0]));
+        });
+        assert!(!tape.holding());
     }
 
     #[test]
