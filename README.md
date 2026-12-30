@@ -10,7 +10,7 @@ The program is an icon next to the Windows clock. Its menu has everything:
 
 - the outputs of the computer and the receivers found on the network;
 - the quality, from 8 bit 44.1 kHz to 24 bit 192 kHz;
-- the delay: make it 0.1 seconds longer or shorter, or reset it if it has become too long;
+- the delay: if the music stutters, make it 0.1 seconds longer; you can also make it shorter, or reset it if it has become too long;
 - the name the receiver shows on its display;
 - the color of the icon while the sound plays on the receiver, otherwise it is gray;
 - whether to connect to the receiver on start;

@@ -179,7 +179,9 @@ impl<'a> Panel<'a> {
             check(&label, Choice::Nudge(steps))
         });
         let retune = check(text.retune, Choice::Retune);
+        let advice = MenuItem::new(text.advice, false, None);
         let delay = Submenu::new(text.delay, true);
+        delay.append_items(&[&advice, &PredefinedMenuItem::separator()])?;
         delay.append_items(&entries(&nudges))?;
         delay.append_items(&[&PredefinedMenuItem::separator(), &retune.0])?;
         let titles = self.places.titles.iter();
