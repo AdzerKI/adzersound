@@ -9,10 +9,11 @@ BeforeAll {
     $driverName = '{b3f8fa53-0004-438e-9003-51a46e139bfc},6'
     $states = @{ 0x00000001 = 'on'; 0x10000001 = 'off' }
     $menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\AdzerSound.lnk"
+    $desktop = "$env:PUBLIC\Desktop\AdzerSound.lnk"
     $places = @(
         "$env:ProgramFiles\AdzerSound"
         $menu
-        "$env:PUBLIC\Desktop\AdzerSound.lnk"
+        $desktop
         "$entries\AdzerSound"
         "$entries\VB:VBCABLE {87459874-1236-4469}"
         'HKLM:\Software\AdzerSound'
@@ -131,8 +132,14 @@ Describe 'a computer with its own VB-CABLE' {
         $before = @(Get-Trace)
     }
 
+    It 'gets a shortcut on the desktop from the windows of the installer' {
+        $pages = @(& "$PSScriptRoot/wizard.ps1" $setup $TestDrive)
+        $pages | Should -HaveCount 2
+        $pages[1] | Should -Match 'Create a desktop shortcut'
+        $desktop | Should -Exist
+    }
+
     It 'gives VB-CABLE the name of the receiver' {
-        Invoke-Setup $setup '/S' | Should -Be 0
         Wait-Until { Test-Path $settings }
         Set-Receiver
         Wait-Until { (Get-Cable) -contains 'Living room: on' }
