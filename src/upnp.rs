@@ -1,0 +1,268 @@
+use crate::Result;
+use crate::receivers::{Adapter, adapter};
+use roxmltree::{Document, Node};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::time::Duration;
+use ureq::Agent;
+
+pub const PATIENCE: Duration = Duration::from_secs(3);
+const RENDERER: &str = "urn:schemas-upnp-org:device:MediaRenderer:";
+const TRANSPORT: &str = "urn:schemas-upnp-org:service:AVTransport:";
+const RENDERING: &str = "urn:schemas-upnp-org:service:RenderingControl:";
+const MASTER: &str = "<Channel>Master</Channel>";
+
+pub struct Renderer {
+    pub id: String,
+    pub name: String,
+    pub location: String,
+    pub adapter: &'static dyn Adapter,
+    address: SocketAddr,
+    transport: Service,
+    rendering: Service,
+}
+
+struct Service {
+    kind: String,
+    url: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Position {
+    pub uri: String,
+    pub seconds: Option<u64>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Volume {
+    pub level: u8,
+    pub muted: bool,
+}
+
+impl Renderer {
+    pub fn read(location: &str) -> Result<Self> {
+        Self::parse(
+            location,
+            &agent().get(location).call()?.body_mut().read_to_string()?,
+        )
+    }
+
+    fn parse(location: &str, page: &str) -> Result<Self> {
+        let document = Document::parse(page)?;
+        let base = text(document.root_element(), "URLBase").unwrap_or(location);
+        let device = typed(document.root(), "deviceType", RENDERER)?;
+        let service = |kind| -> Result<Service> {
+            let node = typed(device, "serviceType", kind)?;
+            Ok(Service {
+                kind: need(node, "serviceType")?.to_owned(),
+                url: join(base, need(node, "controlURL")?),
+            })
+        };
+        let maker = text(device, "manufacturer").unwrap_or_default();
+        Ok(Self {
+            id: need(device, "UDN")?.to_owned(),
+            name: need(device, "friendlyName")?.to_owned(),
+            location: location.to_owned(),
+            adapter: adapter(&maker.to_lowercase()),
+            address: authority(location)
+                .to_socket_addrs()?
+                .next()
+                .ok_or("no receiver address")?,
+            transport: service(TRANSPORT)?,
+            rendering: service(RENDERING)?,
+        })
+    }
+
+    pub fn local(&self) -> Result<IpAddr> {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        socket.connect(self.address)?;
+        Ok(socket.local_addr()?.ip())
+    }
+
+    pub fn play(&self, uri: &str, mime: &str, title: &str) -> Result<()> {
+        let title = escape(title);
+        let item = format!(
+            "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+             xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item id=\"1\" parentID=\"0\" restricted=\"0\">\
+             <dc:title>{title}</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class>\
+             <res protocolInfo=\"http-get:*:{mime}:*\">{uri}</res></item></DIDL-Lite>"
+        );
+        let item = escape(&item);
+        self.transport.call(
+            "SetAVTransportURI",
+            &format!(
+                "<CurrentURI>{uri}</CurrentURI><CurrentURIMetaData>{item}</CurrentURIMetaData>"
+            ),
+        )?;
+        self.transport.call("Play", "<Speed>1</Speed>").map(drop)
+    }
+
+    pub fn stop(&self) -> Result<()> {
+        self.transport.call("Stop", "").map(drop)
+    }
+
+    pub fn position(&self) -> Result<Position> {
+        place(&self.transport.call("GetPositionInfo", "")?)
+    }
+
+    pub fn volume(&self) -> Result<Volume> {
+        let level = self.rendering.call("GetVolume", MASTER)?;
+        let muted = self.rendering.call("GetMute", MASTER)?;
+        Ok(Volume {
+            level: value(&level, "CurrentVolume")?.parse()?,
+            muted: value(&muted, "CurrentMute")? == "1",
+        })
+    }
+
+    pub fn set_volume(&self, volume: Volume) -> Result<()> {
+        let level = format!("{MASTER}<DesiredVolume>{}</DesiredVolume>", volume.level);
+        let muted = format!("{MASTER}<DesiredMute>{}</DesiredMute>", volume.muted as u8);
+        self.rendering.call("SetVolume", &level)?;
+        self.rendering.call("SetMute", &muted).map(drop)
+    }
+
+    pub fn free(&self) -> Result<bool> {
+        if !self.adapter.on_network(self.address.ip())? {
+            return Ok(false);
+        }
+        let state = self.transport.call("GetTransportInfo", "")?;
+        let state = value(&state, "CurrentTransportState")?;
+        Ok(!matches!(state.as_str(), "PLAYING" | "TRANSITIONING"))
+    }
+}
+
+impl Service {
+    fn call(&self, action: &str, arguments: &str) -> Result<String> {
+        let kind = &self.kind;
+        let body = format!(
+            "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
+             s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:{action} xmlns:u=\"{kind}\">\
+             <InstanceID>0</InstanceID>{arguments}</u:{action}></s:Body></s:Envelope>"
+        );
+        let mut answer = agent()
+            .post(&self.url)
+            .header("Content-Type", "text/xml; charset=\"utf-8\"")
+            .header("SOAPACTION", format!("\"{kind}#{action}\""))
+            .send(body)?;
+        Ok(answer.body_mut().read_to_string()?)
+    }
+}
+
+fn agent() -> Agent {
+    Agent::config_builder()
+        .timeout_global(Some(PATIENCE))
+        .proxy(None)
+        .build()
+        .into()
+}
+
+fn text<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
+    node.children()
+        .find(|child| child.tag_name().name() == name)
+        .and_then(|child| child.text())
+        .map(str::trim)
+}
+
+fn need<'a>(node: Node<'a, '_>, name: &str) -> Result<&'a str> {
+    text(node, name).ok_or_else(|| format!("receiver description without {name}").into())
+}
+
+fn typed<'a, 'b>(root: Node<'a, 'b>, name: &str, kind: &str) -> Result<Node<'a, 'b>> {
+    root.descendants()
+        .find(|node| text(*node, name).is_some_and(|value| value.starts_with(kind)))
+        .ok_or_else(|| format!("receiver description without {kind}").into())
+}
+
+fn value(answer: &str, name: &str) -> Result<String> {
+    Document::parse(answer)?
+        .descendants()
+        .find(|node| node.tag_name().name() == name)
+        .map(|node| node.text().unwrap_or_default().to_owned())
+        .ok_or_else(|| format!("receiver answer without {name}").into())
+}
+
+fn place(answer: &str) -> Result<Position> {
+    let time = value(answer, "RelTime")?;
+    let whole = time.split('.').next().unwrap_or_default();
+    Ok(Position {
+        uri: value(answer, "TrackURI")?,
+        seconds: whole.split(':').try_fold(0, |total, part| {
+            part.parse::<u64>().ok().map(|value| total * 60 + value)
+        }),
+    })
+}
+
+fn authority(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split('/').next().unwrap_or(rest)
+}
+
+fn join(base: &str, path: &str) -> String {
+    if path.contains("://") {
+        return path.to_owned();
+    }
+    let host = authority(base);
+    let folder = match base.split_once(host) {
+        Some((_, place)) if !path.starts_with('/') => {
+            place.rsplit_once('/').map_or("", |(folder, _)| folder)
+        }
+        _ => "",
+    };
+    format!("http://{host}{folder}/{}", path.trim_start_matches('/'))
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn description(base: &str, folder: &str) -> String {
+        format!(
+            "<root xmlns=\"urn:schemas-upnp-org:device-1-0\">{base}<device>\
+             <deviceType>urn:example:device:Box:1</deviceType><UDN>uuid:box</UDN><deviceList><device>\
+             <deviceType>{RENDERER}1</deviceType><friendlyName>Зал &amp; кухня</friendlyName><UDN>uuid:sound</UDN><serviceList>\
+             <service><serviceType>{TRANSPORT}1</serviceType><controlURL>{folder}move</controlURL></service>\
+             <service><serviceType>{RENDERING}2</serviceType><controlURL>{folder}loud</controlURL></service>\
+             </serviceList></device></deviceList></device></root>"
+        )
+    }
+
+    #[test]
+    fn nested_renderer_is_read_with_its_control_addresses() {
+        let base = "<URLBase>http://10.0.0.3:90</URLBase>";
+        for (base, folder, expected) in [
+            ("", "/control/", "http://10.0.0.2:80/control/move"),
+            ("", "control/", "http://10.0.0.2:80/desc/control/move"),
+            (base, "control/", "http://10.0.0.3:90/control/move"),
+            ("", "http://10.0.0.4/", "http://10.0.0.4/move"),
+        ] {
+            let page = description(base, folder);
+            let found = Renderer::parse("http://10.0.0.2:80/desc/all.xml", &page).unwrap();
+            assert_eq!(
+                (found.id.as_str(), found.name.as_str()),
+                ("uuid:sound", "Зал & кухня")
+            );
+            assert_eq!(found.transport.url, expected);
+            assert_eq!(found.rendering.kind, format!("{RENDERING}2"));
+        }
+    }
+
+    #[test]
+    fn position_survives_renderer_without_time() {
+        for (time, seconds) in [
+            ("01:02:03", Some(3723)),
+            ("0:00:07.250", Some(7)),
+            ("NOT_IMPLEMENTED", None),
+        ] {
+            let answer =
+                format!("<a><TrackURI>http://a/?b&amp;c</TrackURI><RelTime>{time}</RelTime></a>");
+            let uri = "http://a/?b&c".to_owned();
+            assert_eq!(place(&answer).unwrap(), Position { uri, seconds });
+        }
+    }
+}

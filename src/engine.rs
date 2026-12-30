@@ -1,0 +1,211 @@
+use crate::discovery::Found;
+use crate::endpoint::{self, Knob};
+use crate::format::SOURCE;
+use crate::lag::{Control, Step};
+use crate::stream::{self, PATH};
+use crate::tape::{LOST, Tape};
+use crate::upnp::Renderer;
+use crate::{Result, capture, settings};
+use std::sync::{Arc, Mutex};
+use std::thread::{sleep, spawn};
+use std::time::{Duration, Instant};
+
+const WATCH: Duration = Duration::from_millis(500);
+const WAIT: Duration = Duration::from_secs(2);
+const POLL: Duration = Duration::from_millis(40);
+const SHARP: Duration = Duration::from_millis(150);
+const REST: Duration = Duration::from_millis(750);
+const TOUCH: Duration = Duration::from_millis(100);
+const LOOK: u32 = 20;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Status {
+    #[default]
+    Quiet,
+    Unset,
+    Missing,
+    Busy,
+    Refused,
+    Joining,
+    Playing(Option<f64>),
+}
+
+#[derive(Default)]
+pub struct Shared {
+    status: Mutex<Status>,
+    claim: Mutex<Option<String>>,
+}
+
+impl Shared {
+    pub fn status(&self) -> Status {
+        *self.status.lock().unwrap()
+    }
+
+    pub fn claim(&self, receiver: &str) {
+        *self.claim.lock().unwrap() = Some(receiver.to_owned());
+    }
+
+    fn claimed(&self, receiver: &str) -> bool {
+        let mut claim = self.claim.lock().unwrap();
+        claim.take_if(|wanted| wanted == receiver).is_some()
+    }
+
+    fn show(&self, status: Status) {
+        *self.status.lock().unwrap() = status;
+    }
+}
+
+pub fn run(shared: &Shared, found: &Found) -> Result<()> {
+    windows_core::init_mta()?;
+    let mut label = None;
+    loop {
+        if let Some(receiver) = settings::receiver()
+            && label.as_ref() != Some(&receiver.name)
+            && endpoint::label(&receiver.name).is_ok()
+        {
+            label = Some(receiver.name);
+        }
+        let status = step(shared, found);
+        shared.show(status);
+        sleep(match status {
+            Status::Refused => LOST,
+            Status::Busy => WAIT,
+            _ => WATCH,
+        });
+    }
+}
+
+fn step(shared: &Shared, found: &Found) -> Status {
+    let Some(receiver) = settings::receiver() else {
+        return Status::Unset;
+    };
+    let claimed = shared.claimed(&receiver.id);
+    let Some(renderer) = found.pick(&receiver.id) else {
+        return Status::Missing;
+    };
+    if !claimed {
+        if !directed() {
+            return Status::Quiet;
+        }
+        match renderer.free() {
+            Ok(true) => {}
+            Ok(false) => return Status::Busy,
+            Err(_) => return Status::Missing,
+        }
+    }
+    match play(&renderer, shared) {
+        Ok(()) => Status::Quiet,
+        Err(_) => Status::Refused,
+    }
+}
+
+fn play(renderer: &Arc<Renderer>, shared: &Shared) -> Result<()> {
+    let tape = Arc::new(Tape::new(settings::format()));
+    endpoint::tune(SOURCE)?;
+    capture::start(tape.clone())?;
+    let outcome = follow(renderer, &tape, shared);
+    tape.close();
+    outcome
+}
+
+fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result<()> {
+    let head = renderer.adapter.head(tape.format);
+    let mime = head.mime;
+    let port = stream::start(tape.clone(), head)?;
+    let uri = format!("http://{}:{port}{PATH}", renderer.local()?);
+    let (knob, turned) = (renderer.clone(), tape.clone());
+    spawn(move || {
+        while !turned.closed() && turn(&knob, &turned).is_err() {
+            sleep(WATCH);
+        }
+    });
+    shared.show(Status::Joining);
+    let title = settings::title();
+    renderer.play(&uri, mime, &title)?;
+    let mut target = settings::lag();
+    let measured = settings::measured(&renderer.id);
+    let held = renderer.adapter.reserve(tape.format, &measured);
+    let mut control = Control::new(seconds(target), held.map(seconds));
+    let (mut second, mut heard, mut asked) = (None, Instant::now(), Instant::now());
+    while !tape.closed() && !tape.lost() {
+        if asked.elapsed() > WATCH {
+            let chosen = settings::receiver().is_some_and(|receiver| receiver.id == renderer.id);
+            if !chosen || !directed() {
+                return renderer.stop();
+            }
+            if settings::format() != tape.format || settings::title() != title {
+                shared.claim(&renderer.id);
+                return Ok(());
+            }
+            shared.claimed(&renderer.id);
+            asked = Instant::now();
+        }
+        let before = heard;
+        let Ok(position) = renderer.position() else {
+            sleep(POLL);
+            continue;
+        };
+        heard = Instant::now();
+        if position.uri == uri
+            && let Some(at) = position.seconds
+            && second.replace(at).is_some_and(|last| last < at)
+        {
+            if before.elapsed() < SHARP {
+                if target != settings::lag() {
+                    target = settings::lag();
+                    control.choose(seconds(target));
+                }
+                let lag = tape.head() - at as f64;
+                match control.observe(lag) {
+                    Step::Hold => {}
+                    Step::Ratio(ratio) => tape.steer(ratio),
+                    Step::Shift(excess) => tape.shift(excess),
+                }
+                if let Some(held) = control.learned() {
+                    settings::set_held(&renderer.id, tape.format, (held * 1000.0) as u32)?;
+                }
+                shared.show(Status::Playing(Some(lag)));
+            } else if shared.status() == Status::Joining {
+                shared.show(Status::Playing(None));
+            }
+            sleep(REST);
+            heard = Instant::now();
+        }
+        sleep(POLL);
+    }
+    Ok(())
+}
+
+fn directed() -> bool {
+    endpoint::on_cable() || capture::sounding().unwrap_or(false)
+}
+
+fn seconds(milliseconds: u32) -> f64 {
+    milliseconds as f64 / 1000.0
+}
+
+fn turn(renderer: &Renderer, tape: &Tape) -> Result<()> {
+    windows_core::init_mta()?;
+    let knob = Knob::open()?;
+    let mut known = renderer.volume()?;
+    knob.set(known)?;
+    let mut beat = 0;
+    while !tape.closed() {
+        sleep(TOUCH);
+        beat += 1;
+        let wanted = knob.volume()?;
+        if wanted != known {
+            beat = 0;
+            if renderer.set_volume(wanted).is_ok() {
+                known = wanted;
+            }
+        } else if beat % LOOK == 0
+            && let Ok(actual) = renderer.volume()
+            && actual != known
+        {
+            knob.set(actual)?;
+            known = actual;
+        }
+    }
+    Ok(())
+}

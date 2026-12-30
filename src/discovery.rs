@@ -1,0 +1,115 @@
+use crate::upnp::Renderer;
+use crate::{Result, settings};
+use std::collections::HashSet;
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::sync::{Arc, Mutex};
+use std::thread::{scope, sleep};
+use std::time::{Duration, Instant};
+
+const GROUP: (Ipv4Addr, u16) = (Ipv4Addr::new(239, 255, 255, 250), 1900);
+const KIND: &str = "urn:schemas-upnp-org:device:MediaRenderer:1";
+const TRIES: usize = 3;
+const ANSWERS: Duration = Duration::from_millis(1500);
+const ROUND: Duration = Duration::from_secs(60);
+const RETRY: Duration = Duration::from_secs(3);
+
+#[derive(Clone, Default)]
+pub struct Found(Arc<Mutex<Vec<Arc<Renderer>>>>);
+
+impl Found {
+    pub fn all(&self) -> Vec<Arc<Renderer>> {
+        self.0.lock().unwrap().clone()
+    }
+
+    pub fn pick(&self, id: &str) -> Option<Arc<Renderer>> {
+        self.all().into_iter().find(|known| known.id == id)
+    }
+
+    pub fn run(&self) {
+        loop {
+            let known = self.all();
+            let mut places: HashSet<String> =
+                known.iter().map(|known| known.location.clone()).collect();
+            places.extend(settings::receiver().map(|receiver| receiver.location));
+            if known.is_empty() {
+                self.refresh(&places);
+            }
+            places.extend(search());
+            self.refresh(&places);
+            let missing = settings::receiver().is_none_or(|it| self.pick(&it.id).is_none());
+            sleep(if missing { RETRY } else { ROUND });
+        }
+    }
+
+    fn refresh(&self, places: &HashSet<String>) {
+        let mut fresh: Vec<Arc<Renderer>> = scope(|scope| {
+            let reads: Vec<_> = places
+                .iter()
+                .map(|place| scope.spawn(|| Renderer::read(place)))
+                .collect();
+            reads
+                .into_iter()
+                .filter_map(|read| read.join().ok()?.ok().map(Arc::new))
+                .collect()
+        });
+        fresh.sort_by(|one, other| (&one.name, &one.id).cmp(&(&other.name, &other.id)));
+        fresh.dedup_by(|one, other| one.id == other.id);
+        if let Some(chosen) = settings::receiver()
+            && let Some(moved) = fresh.iter().find(|known| known.id == chosen.id)
+            && moved.location != chosen.location
+        {
+            let _ = settings::set_receiver(moved);
+        }
+        *self.0.lock().unwrap() = fresh;
+    }
+}
+
+fn search() -> HashSet<String> {
+    let addresses = if_addrs::get_if_addrs().unwrap_or_default();
+    scope(|scope| {
+        let asks: Vec<_> = addresses
+            .iter()
+            .filter(|interface| !interface.is_loopback())
+            .filter_map(|interface| match interface.ip() {
+                IpAddr::V4(address) => Some(scope.spawn(move || ask(address))),
+                IpAddr::V6(_) => None,
+            })
+            .collect();
+        asks.into_iter()
+            .filter_map(|ask| ask.join().ok()?.ok())
+            .flatten()
+            .collect()
+    })
+}
+
+fn ask(address: Ipv4Addr) -> Result<HashSet<String>> {
+    let socket = UdpSocket::bind((address, 0))?;
+    let question = format!(
+        "M-SEARCH * HTTP/1.1\r\nHOST: {}:{}\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: {KIND}\r\n\r\n",
+        GROUP.0, GROUP.1
+    );
+    let mut found = HashSet::new();
+    let mut answer = [0; 2048];
+    for _ in 0..TRIES {
+        socket.send_to(question.as_bytes(), GROUP)?;
+        let end = Instant::now() + ANSWERS;
+        while let Some(rest) = end
+            .checked_duration_since(Instant::now())
+            .filter(|rest| !rest.is_zero())
+        {
+            socket.set_read_timeout(Some(rest))?;
+            if let Ok((size, _)) = socket.recv_from(&mut answer) {
+                found.extend(location(&String::from_utf8_lossy(&answer[..size])));
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn location(answer: &str) -> Option<String> {
+    answer
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("location"))
+        .map(|(_, value)| value.trim().to_owned())
+}

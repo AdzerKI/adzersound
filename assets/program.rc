@@ -1,0 +1,38 @@
+#include <windows.h>
+
+#define QUOTED(text) #text
+#define STRING(text) QUOTED(text)
+
+LIVE ICON "live.ico"
+STILL ICON "still.ico"
+1 24 "program.manifest"
+
+PROMPT DIALOGEX 0, 0, 200, 46
+STYLE DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_TOPMOST
+FONT 9, "Segoe UI"
+BEGIN
+  EDITTEXT 100, 7, 7, 186, 13, ES_AUTOHSCROLL
+  DEFPUSHBUTTON "", IDOK, 89, 26, 50, 13
+  PUSHBUTTON "", IDCANCEL, 143, 26, 50, 13
+END
+
+1 VERSIONINFO
+FILEVERSION VERSION
+PRODUCTVERSION VERSION
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "AdzerSound"
+      VALUE "FileVersion", STRING(RELEASE)
+      VALUE "ProductName", "AdzerSound"
+      VALUE "ProductVersion", STRING(RELEASE)
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 0x04B0
+  END
+END
