@@ -57,9 +57,14 @@ BeforeAll {
     }
 
     function Set-Receiver {
+        $receiver = New-Item "$settings\Receivers\uuid:none" -Force
+        $receiver | New-ItemProperty -Name Name -Value 'Living room'
+        $receiver | New-ItemProperty -Name Places -Value 'http://127.0.0.1:9/' -PropertyType MultiString
         New-ItemProperty $settings Receiver -Value 'uuid:none' -Force
-        New-ItemProperty $settings ReceiverName -Value 'Living room' -Force
-        New-ItemProperty $settings ReceiverLocation -Value 'http://127.0.0.1:9/' -Force
+    }
+
+    function Get-ReceiverName {
+        (Get-ChildItem "$settings\Receivers").GetValue('Name')
     }
 
     function New-Tone([string]$path) {
@@ -117,7 +122,7 @@ Describe 'a computer without VB-CABLE' {
         Invoke-Setup $setup '/S' | Should -Be 0
         $running.ExitCode | Should -Be 0
         Wait-Until { (Get-Cable) -contains 'Living room: on' }
-        Get-ItemPropertyValue $settings ReceiverName | Should -Be 'Living room'
+        Get-ReceiverName | Should -Be 'Living room'
     }
 
     It 'is as before after removal' {

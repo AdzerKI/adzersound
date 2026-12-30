@@ -157,20 +157,16 @@ fn repaint() {
 }
 
 fn places(found: &Found) -> Places {
-    let mut receivers: Vec<_> = found
-        .all()
-        .iter()
-        .map(|known| (known.id.clone(), known.name.clone()))
-        .collect();
-    if let Some(chosen) = settings::receiver()
-        && receivers.iter().all(|(id, _)| *id != chosen.id)
-    {
-        receivers.push((chosen.id, chosen.name));
-    }
+    let text = settings::text();
+    let receivers = settings::receivers().into_iter();
+    let receivers = receivers.map(|known| match found.pick(&known.id) {
+        Some(_) => (known.id, known.name),
+        None => (known.id, text.missing.replace(NAME, &known.name)),
+    });
     Places {
-        language: settings::text().code,
+        language: text.code,
         outputs: endpoint::own().unwrap_or_default(),
-        receivers,
+        receivers: receivers.collect(),
         titles: titles(),
     }
 }
@@ -328,8 +324,7 @@ impl Panel {
                 settings::set_output(id)
             }
             Choice::Receiver(id) => {
-                let receiver = self.found.pick(id).ok_or("receiver not found")?;
-                settings::set_receiver(&receiver)?;
+                settings::set_receiver(id)?;
                 route::to_receiver()?;
                 self.shared.claim(id);
                 Ok(())

@@ -8,6 +8,7 @@ use ureq::Agent;
 
 pub const PATIENCE: Duration = Duration::from_secs(3);
 const KEPT: Duration = Duration::from_secs(150);
+const PLACES: usize = 4;
 const HTTP: u16 = 80;
 const AGENT: &str = env!("CARGO_PKG_NAME");
 const RENDERER: &str = "urn:schemas-upnp-org:device:MediaRenderer:";
@@ -24,6 +25,13 @@ pub struct Renderer {
     address: SocketAddr,
     transport: Service,
     rendering: Service,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Receiver {
+    pub id: String,
+    pub name: String,
+    pub places: Vec<String>,
 }
 
 struct Service {
@@ -73,6 +81,18 @@ impl Renderer {
             transport: service(TRANSPORT)?,
             rendering: service(RENDERING)?,
         })
+    }
+
+    pub fn remembered(&self, memory: &[Receiver]) -> Receiver {
+        let known = memory.iter().filter(|known| known.id == self.id);
+        let known = known.flat_map(|known| &known.places);
+        let earlier = known.filter(|place| **place != self.location);
+        let places = [&self.location].into_iter().chain(earlier);
+        Receiver {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            places: places.take(PLACES).cloned().collect(),
+        }
     }
 
     pub fn link(&self) -> String {
@@ -146,12 +166,15 @@ impl Renderer {
 pub fn settle(
     mut fresh: Vec<Arc<Renderer>>,
     known: &[Arc<Renderer>],
-    place: Option<&str>,
+    memory: &[Receiver],
 ) -> Vec<Arc<Renderer>> {
     let late = known.iter().filter(|old| old.seen.elapsed() < KEPT);
     let late = late.filter(|old| fresh.iter().all(|it| it.id != old.id));
     fresh.extend(late.cloned().collect::<Vec<_>>());
-    let away = |it: &Renderer| place != Some(it.location.as_str());
+    let away = |it: &Renderer| {
+        let own = memory.iter().find(|known| known.id == it.id);
+        own.is_none_or(|own| own.places.first() != Some(&it.location))
+    };
     fresh.sort_by(|one, other| {
         (&one.name, &one.id, away(one)).cmp(&(&other.name, &other.id, away(other)))
     });
@@ -308,9 +331,27 @@ mod tests {
         let (cable, wireless) = ("http://10.0.0.2/all.xml", "http://10.0.0.3/all.xml");
         for own in [cable, wireless] {
             let fresh = [cable, wireless].map(|place| Arc::new(renderer(place)));
-            let known = settle(fresh.into(), &[], Some(own));
+            let known = settle(fresh.into(), &[], &[renderer(own).remembered(&[])]);
             assert_eq!(known.len(), 1);
             assert_eq!(known[0].location, own);
+        }
+    }
+
+    #[test]
+    fn receiver_is_remembered_with_its_latest_places() {
+        let place = |number: usize| format!("http://10.0.0.{number}/all.xml");
+        let mut memory = Vec::new();
+        for (number, expected) in [
+            (1, vec![1]),
+            (2, vec![2, 1]),
+            (1, vec![1, 2]),
+            (3, vec![3, 1, 2]),
+            (4, vec![4, 3, 1, 2]),
+            (5, vec![5, 4, 3, 1]),
+        ] {
+            memory = vec![renderer(&place(number)).remembered(&memory)];
+            let expected: Vec<_> = expected.into_iter().map(place).collect();
+            assert_eq!(memory[0].places, expected);
         }
     }
 
@@ -327,7 +368,8 @@ mod tests {
             (gone, None, None),
         ] {
             let fresh = fresh.map(|place| Arc::new(renderer(place)));
-            let settled = settle(Vec::from_iter(fresh), &[Arc::new(known)], Some(cable));
+            let memory = [known.remembered(&[])];
+            let settled = settle(Vec::from_iter(fresh), &[Arc::new(known)], &memory);
             let places: Vec<_> = settled.iter().map(|it| it.location.as_str()).collect();
             assert_eq!(places, Vec::from_iter(expected));
         }

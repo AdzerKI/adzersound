@@ -39,7 +39,7 @@ pub enum Status {
 pub struct Shared {
     status: Mutex<Status>,
     player: Mutex<Option<String>>,
-    claim: Mutex<Option<String>>,
+    claim: Mutex<Option<(String, Instant)>>,
     broken: Mutex<Option<Instant>>,
     chosen: AtomicBool,
     anew: AtomicBool,
@@ -93,16 +93,18 @@ impl Shared {
     }
 
     pub fn claim(&self, receiver: &str) {
-        *self.claim.lock().unwrap() = Some(receiver.to_owned());
+        *self.claim.lock().unwrap() = Some((receiver.to_owned(), Instant::now()));
     }
 
     fn claimed(&self, receiver: &str) -> bool {
         let mut claim = self.claim.lock().unwrap();
-        claim.take_if(|wanted| wanted == receiver).is_some()
+        let claim = claim.take_if(|(wanted, _)| wanted == receiver);
+        claim.is_some_and(|(_, since)| since.elapsed() < RETURN)
     }
 
     fn awaits(&self, receiver: &str) -> bool {
-        self.claim.lock().unwrap().as_deref() == Some(receiver)
+        let claim = self.claim.lock().unwrap();
+        claim.as_ref().is_some_and(|(wanted, _)| wanted == receiver)
     }
 
     fn show(&self, status: Status) {
@@ -151,11 +153,10 @@ fn step(shared: &Shared, found: &Found) -> Status {
     let Some(receiver) = settings::receiver() else {
         return Status::Unset;
     };
-    let claimed = shared.claimed(&receiver.id);
     let Some(renderer) = found.pick(&receiver.id) else {
         return Status::Missing;
     };
-    if !claimed {
+    if !shared.claimed(&receiver.id) {
         shared.anew.store(false, Ordering::Relaxed);
         let directed = directed();
         if !directed && (shared.chosen.load(Ordering::Relaxed) || !settings::connect()) {
@@ -176,6 +177,7 @@ fn step(shared: &Shared, found: &Found) -> Status {
     let untouched = directed() && settings::receiver().is_some_and(|it| it.id == receiver.id);
     let unheard = shared.status() == Status::Joining && untouched && !shared.awaits(&receiver.id);
     match outcome {
+        Err(_) if renderer.position().is_err() => Status::Missing,
         Err(_) => Status::Refused,
         Ok(()) if unheard && !renderer.free(None).unwrap_or(true) => Status::Refused,
         Ok(()) => Status::Quiet,
@@ -270,7 +272,7 @@ fn follow(
             let Some(chosen) = chosen.filter(|_| wanted) else {
                 return renderer.stop();
             };
-            if chosen.location != renderer.location {
+            if chosen.places.first() != Some(&renderer.location) {
                 shared.claim(&renderer.id);
                 return Ok(());
             }

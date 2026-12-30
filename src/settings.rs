@@ -2,11 +2,12 @@ use crate::Result;
 use crate::format::{DEPTHS, Format, RATES, STEPS};
 use crate::palette::COLOURS;
 use crate::text::{LANGUAGES, Text};
-use crate::upnp::Renderer;
+use crate::upnp::{Receiver, Renderer};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE};
 
 const HOME: &str = "Software\\AdzerSound";
+const RECEIVERS: &str = "Software\\AdzerSound\\Receivers";
 pub const START: Measures = Measures("Software\\AdzerSound\\Start");
 pub const EXTRA: Measures = Measures("Software\\AdzerSound\\Extra");
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -22,23 +23,27 @@ const RATE: &str = "Rate";
 const BITS: &str = "Bits";
 const OUTPUT: &str = "Output";
 const RECEIVER: &str = "Receiver";
-const RECEIVER_NAME: &str = "ReceiverName";
-const LOCATION: &str = "ReceiverLocation";
+const RECEIVER_NAME: &str = "Name";
+const PLACES: &str = "Places";
+const SEEN: &str = "Seen";
 const STREAM: &str = "Stream";
 const LEFT: &str = "Left";
-
-pub struct Receiver {
-    pub id: String,
-    pub name: String,
-    pub location: String,
-}
+const DAY: Duration = Duration::from_secs(24 * 3600);
+const FORGOTTEN: Duration = Duration::from_secs(90 * DAY.as_secs());
 
 pub fn begin() -> Result<()> {
-    if CURRENT_USER.open(HOME).is_ok() {
-        return Ok(());
+    if CURRENT_USER.open(HOME).is_err() {
+        CURRENT_USER.create(HOME)?;
+        return set_autostart(true);
     }
-    CURRENT_USER.create(HOME)?;
-    set_autostart(true)
+    for receiver in receivers() {
+        let place = place(&receiver.id);
+        if since(&CURRENT_USER.open(&place)?, SEEN).is_some_and(|gone| gone > FORGOTTEN) {
+            CURRENT_USER.remove_tree(&place)?;
+            forget_delay(&receiver.id)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn forget() -> Result<()> {
@@ -182,24 +187,54 @@ pub fn set_output(id: &str) -> Result<()> {
 }
 
 pub fn receiver() -> Option<Receiver> {
-    let home = CURRENT_USER.open(HOME).ok()?;
+    recall(&CURRENT_USER.open(HOME).ok()?.get_string(RECEIVER).ok()?)
+}
+
+pub fn set_receiver(id: &str) -> Result<()> {
+    Ok(CURRENT_USER.create(HOME)?.set_string(RECEIVER, id)?)
+}
+
+pub fn receivers() -> Vec<Receiver> {
+    let memory = CURRENT_USER.open(RECEIVERS);
+    let ids = memory.and_then(|memory| Ok(memory.keys()?.collect::<Vec<_>>()));
+    let ids = ids.unwrap_or_default();
+    let mut known: Vec<_> = ids.iter().filter_map(|id| recall(id)).collect();
+    known.sort_by(|one, other| (&one.name, &one.id).cmp(&(&other.name, &other.id)));
+    known
+}
+
+pub fn remember(renderer: &Renderer, memory: &[Receiver]) -> Result<()> {
+    let receiver = renderer.remembered(memory);
+    let known = CURRENT_USER.create(place(&receiver.id))?;
+    if memory.contains(&receiver) && since(&known, SEEN).is_some_and(|gone| gone < DAY) {
+        return Ok(());
+    }
+    known.set_string(RECEIVER_NAME, &receiver.name)?;
+    known.set_multi_string(PLACES.to_owned(), &receiver.places)?;
+    stamp(&known, SEEN)
+}
+
+fn recall(id: &str) -> Option<Receiver> {
+    let known = CURRENT_USER.open(place(id)).ok()?;
     Some(Receiver {
-        id: home.get_string(RECEIVER).ok()?,
-        name: home.get_string(RECEIVER_NAME).ok()?,
-        location: home.get_string(LOCATION).ok()?,
+        id: id.to_owned(),
+        name: known.get_string(RECEIVER_NAME).ok()?,
+        places: known.get_multi_string(PLACES).ok()?,
     })
 }
 
-pub fn set_receiver(receiver: &Renderer) -> Result<()> {
-    let home = CURRENT_USER.create(HOME)?;
-    home.set_string(RECEIVER, &receiver.id)?;
-    home.set_string(RECEIVER_NAME, &receiver.name)?;
-    set_location(receiver)
+fn place(id: &str) -> String {
+    format!("{RECEIVERS}\\{id}")
 }
 
-pub fn set_location(receiver: &Renderer) -> Result<()> {
-    let home = CURRENT_USER.create(HOME)?;
-    Ok(home.set_string(LOCATION, &receiver.location)?)
+fn since(key: &Key, name: &str) -> Option<Duration> {
+    let then = UNIX_EPOCH + Duration::from_secs(key.get_u64(name).ok()?);
+    SystemTime::now().duration_since(then).ok()
+}
+
+fn stamp(key: &Key, name: &str) -> Result<()> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    Ok(key.set_u64(name, now.as_secs())?)
 }
 
 pub fn stream() -> Option<String> {
@@ -212,14 +247,13 @@ pub fn set_stream(uri: &str) -> Result<()> {
 
 pub fn take_left() -> Option<Duration> {
     let home = CURRENT_USER.create(HOME).ok()?;
-    let left = UNIX_EPOCH + Duration::from_secs(home.get_u64(LEFT).ok()?);
+    let left = since(&home, LEFT);
     home.remove_value(LEFT).ok()?;
-    SystemTime::now().duration_since(left).ok()
+    left
 }
 
 pub fn set_left() -> Result<()> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
-    Ok(CURRENT_USER.create(HOME)?.set_u64(LEFT, now.as_secs())?)
+    stamp(&CURRENT_USER.create(HOME)?, LEFT)
 }
 
 pub fn connect() -> bool {

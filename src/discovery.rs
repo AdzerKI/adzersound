@@ -45,11 +45,9 @@ impl Found {
 
     pub fn run(&self) {
         loop {
-            let known = self.all();
-            let mut places: HashSet<String> =
-                known.iter().map(|known| known.location.clone()).collect();
-            places.extend(settings::receiver().map(|receiver| receiver.location));
-            if known.is_empty() {
+            let memory = settings::receivers().into_iter();
+            let mut places: HashSet<String> = memory.flat_map(|known| known.places).collect();
+            if self.all().is_empty() {
                 self.refresh(&places);
             }
             for _ in 0..TRIES {
@@ -74,15 +72,11 @@ impl Found {
                 .filter_map(|read| read.join().ok()?.ok().map(Arc::new))
                 .collect()
         });
-        let chosen = settings::receiver();
-        let place = chosen.as_ref().map(|chosen| chosen.location.as_str());
-        let known = settle(fresh, &self.all(), place);
-        *self.0.known.lock().unwrap() = known;
-        if let Some(chosen) = &chosen
-            && let Some(moved) = self.pick(&chosen.id)
-            && moved.location != chosen.location
-        {
-            let _ = settings::set_location(&moved);
+        let memory = settings::receivers();
+        let known = settle(fresh, &self.all(), &memory);
+        *self.0.known.lock().unwrap() = known.clone();
+        for renderer in &known {
+            let _ = settings::remember(renderer, &memory);
         }
     }
 }
