@@ -52,8 +52,10 @@ impl Found {
             if known.is_empty() {
                 self.refresh(&places);
             }
-            places.extend(search());
-            self.refresh(&places);
+            for _ in 0..TRIES {
+                places.extend(search());
+                self.refresh(&places);
+            }
             sleep(RETRY);
             if settings::receiver().is_some_and(|it| self.pick(&it.id).is_some()) {
                 self.rest();
@@ -74,7 +76,8 @@ impl Found {
         });
         let chosen = settings::receiver();
         let place = chosen.as_ref().map(|chosen| chosen.location.as_str());
-        *self.0.known.lock().unwrap() = settle(fresh, place);
+        let known = settle(fresh, &self.all(), place);
+        *self.0.known.lock().unwrap() = known;
         if let Some(chosen) = &chosen
             && let Some(moved) = self.pick(&chosen.id)
             && moved.location != chosen.location
@@ -110,17 +113,15 @@ fn ask(address: Ipv4Addr) -> Result<HashSet<String>> {
     );
     let mut found = HashSet::new();
     let mut answer = [0; 2048];
-    for _ in 0..TRIES {
-        socket.send_to(question.as_bytes(), GROUP)?;
-        let end = Instant::now() + ANSWERS;
-        while let Some(rest) = end
-            .checked_duration_since(Instant::now())
-            .filter(|rest| !rest.is_zero())
-        {
-            socket.set_read_timeout(Some(rest))?;
-            if let Ok((size, _)) = socket.recv_from(&mut answer) {
-                found.extend(location(&String::from_utf8_lossy(&answer[..size])));
-            }
+    socket.send_to(question.as_bytes(), GROUP)?;
+    let end = Instant::now() + ANSWERS;
+    while let Some(rest) = end
+        .checked_duration_since(Instant::now())
+        .filter(|rest| !rest.is_zero())
+    {
+        socket.set_read_timeout(Some(rest))?;
+        if let Ok((size, _)) = socket.recv_from(&mut answer) {
+            found.extend(location(&String::from_utf8_lossy(&answer[..size])));
         }
     }
     Ok(found)

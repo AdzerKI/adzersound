@@ -3,10 +3,11 @@ use crate::receivers::{Adapter, adapter};
 use roxmltree::{Document, Node};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use ureq::Agent;
 
 pub const PATIENCE: Duration = Duration::from_secs(3);
+const KEPT: Duration = Duration::from_secs(150);
 const HTTP: u16 = 80;
 const RENDERER: &str = "urn:schemas-upnp-org:device:MediaRenderer:";
 const TRANSPORT: &str = "urn:schemas-upnp-org:service:AVTransport:";
@@ -18,6 +19,7 @@ pub struct Renderer {
     pub name: String,
     pub location: String,
     pub adapter: &'static dyn Adapter,
+    seen: Instant,
     address: SocketAddr,
     transport: Service,
     rendering: Service,
@@ -65,6 +67,7 @@ impl Renderer {
             name: need(device, "friendlyName")?.to_owned(),
             location: location.to_owned(),
             adapter: adapter(&maker.to_lowercase()),
+            seen: Instant::now(),
             address: address(authority(location))?,
             transport: service(TRANSPORT)?,
             rendering: service(RENDERING)?,
@@ -139,7 +142,14 @@ impl Renderer {
     }
 }
 
-pub fn settle(mut fresh: Vec<Arc<Renderer>>, place: Option<&str>) -> Vec<Arc<Renderer>> {
+pub fn settle(
+    mut fresh: Vec<Arc<Renderer>>,
+    known: &[Arc<Renderer>],
+    place: Option<&str>,
+) -> Vec<Arc<Renderer>> {
+    let late = known.iter().filter(|old| old.seen.elapsed() < KEPT);
+    let late = late.filter(|old| fresh.iter().all(|it| it.id != old.id));
+    fresh.extend(late.cloned().collect::<Vec<_>>());
     let away = |it: &Renderer| place != Some(it.location.as_str());
     fresh.sort_by(|one, other| {
         (&one.name, &one.id, away(one)).cmp(&(&other.name, &other.id, away(other)))
@@ -296,9 +306,28 @@ mod tests {
         let (cable, wireless) = ("http://10.0.0.2/all.xml", "http://10.0.0.3/all.xml");
         for own in [cable, wireless] {
             let fresh = [cable, wireless].map(|place| Arc::new(renderer(place)));
-            let known = settle(fresh.into(), Some(own));
+            let known = settle(fresh.into(), &[], Some(own));
             assert_eq!(known.len(), 1);
             assert_eq!(known[0].location, own);
+        }
+    }
+
+    #[test]
+    fn receiver_missing_one_answer_stays_until_it_moves_or_is_gone() {
+        let (cable, wireless) = ("http://10.0.0.2/all.xml", "http://10.0.0.3/all.xml");
+        let gone = Renderer {
+            seen: Instant::now() - KEPT,
+            ..renderer(cable)
+        };
+        for (known, fresh, expected) in [
+            (renderer(cable), None, Some(cable)),
+            (renderer(cable), Some(wireless), Some(wireless)),
+            (gone, None, None),
+        ] {
+            let fresh = fresh.map(|place| Arc::new(renderer(place)));
+            let settled = settle(Vec::from_iter(fresh), &[Arc::new(known)], Some(cable));
+            let places: Vec<_> = settled.iter().map(|it| it.location.as_str()).collect();
+            assert_eq!(places, Vec::from_iter(expected));
         }
     }
 

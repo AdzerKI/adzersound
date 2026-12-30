@@ -12,7 +12,7 @@ use tray_icon::menu::{
     CheckMenuItem, ContextMenu, IsMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem,
     Submenu,
 };
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -75,6 +75,12 @@ struct Panel {
 
 pub fn run(shared: Arc<Shared>, found: Found) -> Result<()> {
     window::open(&shared)?;
+    let search = found.clone();
+    TrayIconEvent::set_event_handler(Some(move |event| {
+        if let TrayIconEvent::Enter { .. } | TrayIconEvent::Click { .. } = event {
+            search.seek();
+        }
+    }));
     PANEL.set(Some(Panel::new(shared.clone(), found)?));
     let outcome = pump(&shared);
     PANEL.take();
