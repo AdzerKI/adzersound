@@ -11,14 +11,15 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 use wasapi::{
-    AudioCaptureClient, AudioClient, AudioRenderClient, BufferFlags, Direction, Handle, SampleType,
-    SessionState, StreamMode, WaveFormat,
+    AudioCaptureClient, AudioClient, AudioRenderClient, BufferFlags, BufferInfo, Direction, Handle,
+    SampleType, SessionState, StreamMode, WaveFormat,
 };
 
 const WAKE_MS: u32 = 50;
 const LOOK: Duration = Duration::from_millis(100);
 const HOLE: Duration = Duration::from_millis(60);
 const BUFFER_HNS: i64 = 2_000_000;
+const TICK_NS: u64 = 100;
 const SILENT: BufferFlags = BufferFlags {
     data_discontinuity: false,
     silent: true,
@@ -75,13 +76,13 @@ impl Tap {
         Ok(())
     }
 
-    fn read(&self, mut packet: impl FnMut(&[Frame], bool)) -> Result<()> {
+    fn read(&self, mut packet: impl FnMut(&[Frame], &BufferInfo)) -> Result<()> {
         let _ = self.ready.wait_for_event(WAKE_MS);
         self.hush()?;
         let mut bytes = VecDeque::new();
         while self.source.get_next_packet_size()?.unwrap_or(0) > 0 {
-            let flags = self.source.read_from_device_to_deque(&mut bytes)?.flags;
-            packet(&frames(bytes.make_contiguous()), flags.data_discontinuity);
+            let about = self.source.read_from_device_to_deque(&mut bytes)?;
+            packet(&frames(bytes.make_contiguous()), &about);
             bytes.clear();
         }
         Ok(())
@@ -131,7 +132,15 @@ pub fn listen(length: Duration) -> Result<String> {
             }
             looked = Some(Instant::now());
         }
-        tap.read(|frames, broken| census.packet(start.elapsed(), frames, broken))?;
+        tap.read(|frames, about| {
+            let stamp = Duration::from_nanos(about.timestamp * TICK_NS);
+            census.packet(
+                start.elapsed(),
+                stamp,
+                frames,
+                about.flags.data_discontinuity,
+            );
+        })?;
     }
     Ok(format!("{}\n{}", census.spectrum(), census.report()))
 }

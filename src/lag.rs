@@ -9,8 +9,10 @@ const NEAR: f64 = 0.15;
 const SLACK: f64 = 0.3;
 const SHARE: f64 = 0.5;
 const RISE: f64 = 0.2;
-const GAIN: f64 = 0.001;
-pub const LIMIT: f64 = 0.0002;
+const PACE: f64 = 0.003;
+const GAIN: f64 = 2.0 * PACE;
+const LEARN: f64 = PACE * PACE;
+pub const LIMIT: f64 = 0.001;
 
 #[derive(Debug, PartialEq)]
 pub enum Step {
@@ -26,7 +28,9 @@ pub enum Lesson {
 }
 
 pub struct Control {
+    start: Option<f64>,
     extra: f64,
+    drift: f64,
     goal: Option<f64>,
     lesson: Option<Lesson>,
     begun: Option<Instant>,
@@ -35,9 +39,11 @@ pub struct Control {
 }
 
 impl Control {
-    pub fn new(extra: f64, broken: Option<Instant>) -> Self {
+    pub fn new(start: Option<f64>, extra: f64, broken: Option<Instant>) -> Self {
         Self {
+            start,
             extra,
+            drift: 0.0,
             goal: None,
             lesson: None,
             begun: None,
@@ -73,7 +79,9 @@ impl Control {
         let (goal, reach) = match self.goal {
             None => {
                 self.lesson = Some(Lesson::Start(lag));
-                (lag + self.extra, NEAR)
+                let known = self.start.filter(|&start| usual(lag, start));
+                let goal = known.map_or(lag, |start| start.min(lag)) + self.extra;
+                (goal, if lag > goal { slack(goal) } else { NEAR })
             }
             Some(goal) if usual(lag, goal) => (goal, slack(goal)),
             Some(goal) => (self.raise(goal, now), NEAR),
@@ -84,7 +92,16 @@ impl Control {
             self.seen.clear();
             return Step::Shift(excess);
         }
-        Step::Ratio((1.0 - excess * GAIN).clamp(1.0 - LIMIT, 1.0 + LIMIT))
+        Step::Ratio(1.0 - self.slowdown(excess))
+    }
+
+    fn slowdown(&mut self, excess: f64) -> f64 {
+        let learned = self.drift + excess * LEARN;
+        let wanted = learned + excess * GAIN;
+        if wanted.abs() < LIMIT {
+            self.drift = learned;
+        }
+        wanted.clamp(-LIMIT, LIMIT)
     }
 
     fn raise(&mut self, goal: f64, now: Instant) -> f64 {
@@ -128,10 +145,30 @@ mod tests {
 
     impl Stream {
         fn new(extra: f64, broken: Option<Instant>) -> Self {
+            Self::known(None, extra, broken)
+        }
+
+        fn known(start: Option<f64>, extra: f64, broken: Option<Instant>) -> Self {
             Self {
-                control: Control::new(extra, broken),
+                control: Control::new(start, extra, broken),
                 now: Instant::now(),
             }
+        }
+
+        fn run(&mut self, mut lag: f64, drift: f64, length: Duration) -> (f64, f64) {
+            let (end, mut most) = (self.now + length, lag);
+            while self.now < end {
+                self.now += BEAT;
+                let ratio = match self.control.observe(lag, self.now) {
+                    Step::Hold => 1.0,
+                    Step::Ratio(ratio) => ratio,
+                    Step::Shift(excess) => panic!("sound is cut by {excess}"),
+                };
+                assert!((1.0 - LIMIT..=1.0 + LIMIT).contains(&ratio));
+                lag += (ratio - 1.0 + drift) * BEAT.as_secs_f64();
+                most = most.max(lag);
+            }
+            (lag, most)
         }
 
         fn shift(&mut self, lag: f64, length: Duration) -> Option<f64> {
@@ -208,16 +245,17 @@ mod tests {
     }
 
     #[test]
-    fn drift_is_steered_towards_goal_within_limit() {
-        for (lag, sign) in [(0.8, -1.0), (0.4, 1.0)] {
-            let mut stream = Stream::new(0.0, None);
-            stream.shift(0.6, EARLY);
-            stream.control.seen.clear();
-            stream.shift(lag, BEAT * 2);
-            let Step::Ratio(ratio) = stream.control.observe(lag, stream.now) else {
-                panic!()
-            };
-            assert!((ratio - 1.0) * sign > 0.0 && (1.0 - LIMIT..=1.0 + LIMIT).contains(&ratio));
+    fn clocks_apart_never_move_reserve_away_nor_look_like_break() {
+        for (start, lag, drift) in [
+            (None, 0.6, 0.0005),
+            (None, 0.6, -0.0005),
+            (Some(0.6), 0.85, 0.0005),
+        ] {
+            let mut stream = Stream::known(start, 0.0, None);
+            let (settled, most) = stream.run(lag, drift, STEADY * 6);
+            assert!((settled - 0.6).abs() < 0.01, "{settled}");
+            assert!(most < lag + NEAR, "{most}");
+            assert_eq!(stream.control.broken(), None);
         }
     }
 }

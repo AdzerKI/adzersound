@@ -135,7 +135,8 @@ mod tests {
                 let mut spectrum = Spectrum::new(rate);
                 for start in 0..40 {
                     let frames: Vec<Frame> = (start * BLOCK..(start + 1) * BLOCK)
-                        .map(|at| [(TAU * TONE * at as f64 / SOURCE as f64).sin() as f32; 2])
+                        .map(|at| at as f64 * TONE * ratio / SOURCE as f64)
+                        .map(|turns| [(TAU * turns).sin() as f32; 2])
                         .collect();
                     let count = shape(&mut resampler, &frames, &mut shaped).unwrap();
                     if start > 0 {

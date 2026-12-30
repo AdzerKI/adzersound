@@ -157,7 +157,8 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
     };
     let start = known(&settings::START);
     let extra = known(&settings::EXTRA).unwrap_or_default();
-    let mut control = Control::new(extra, *shared.broken.lock().unwrap());
+    let expected = start.filter(|_| !anew);
+    let mut control = Control::new(expected, extra, *shared.broken.lock().unwrap());
     let mut trusted = anew;
     let (mut second, mut heard, mut asked) = (None, Instant::now(), Instant::now());
     let keep = |control: &mut Control| {

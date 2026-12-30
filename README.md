@@ -41,7 +41,7 @@ To update the program, run the new installer: your settings stay. To remove it, 
 
 Windows plays into VB-CABLE, and the program records what comes there. It then starts a small web server and tells the receiver over UPnP to play a link to an endless WAV file.
 
-About once a second the program asks the receiver how much it has played. The difference between that and what was sent is the delay. The program keeps it steady by changing the speed by no more than 0.02%.
+About once a second the program asks the receiver how much it has played. The difference between that and what was sent is the delay. The clocks of the computer and the receiver never run at exactly the same speed, so the program finds out how far apart they are and corrects the speed of the sound, by no more than 0.1%.
 
 A receiver gathers a small reserve of sound before it starts to play, and the program remembers this reserve. Right after power-on it can be several times larger than usual. The program then starts the stream once more, and the delay is back to normal.
 
