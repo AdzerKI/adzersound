@@ -25,7 +25,7 @@ const RECEIVER: &str = "Receiver";
 const RECEIVER_NAME: &str = "ReceiverName";
 const LOCATION: &str = "ReceiverLocation";
 const LAG_STEP: u32 = 100;
-const LAG_STEPS: RangeInclusive<u32> = 5..=20;
+const LAG_STEPS: RangeInclusive<u32> = 1..=20;
 
 pub struct Receiver {
     pub id: String,
