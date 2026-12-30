@@ -163,7 +163,6 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
         *shared.broken.lock().unwrap() = None;
     }
     let title = settings::title();
-    renderer.play(&uri, mime, &title)?;
     let link = renderer.link();
     let known = |measures: &Measures| {
         let measured = measures.all(&link);
@@ -176,6 +175,8 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
     let extra = known(&settings::EXTRA).unwrap_or_default();
     let expected = start.filter(|_| !anew);
     let mut control = Control::new(expected, extra, *shared.broken.lock().unwrap());
+    tape.lead(extra);
+    renderer.play(&uri, mime, &title)?;
     let (mut trusted, mut shown) = (anew, None);
     let (mut second, mut heard, mut asked) = (None, Instant::now(), Instant::now());
     let keep = |control: &mut Control| {
@@ -225,10 +226,11 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
             && let Some(at) = position.seconds
             && second.replace(at).is_some_and(|last| last < at)
         {
+            tape.release();
             if before.elapsed() < SHARP {
                 let lag = tape.head() - at as f64;
                 tape.trail(lag);
-                trusted |= start.is_some_and(|start| usual(lag, start));
+                trusted |= start.is_some_and(|start| usual(lag - extra, start));
                 if !trusted {
                     shared.retune();
                     return again();

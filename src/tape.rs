@@ -21,6 +21,8 @@ pub struct Tape {
 struct State {
     frames: VecDeque<Frame>,
     sent: u64,
+    lead: usize,
+    held: usize,
     skip: usize,
     pause: usize,
     cutting: bool,
@@ -65,6 +67,8 @@ impl Tape {
         let state = State {
             frames: VecDeque::new(),
             sent: 0,
+            lead: 0,
+            held: 0,
             skip: 0,
             pause: 0,
             cutting: false,
@@ -136,18 +140,18 @@ impl Tape {
                 let gone = state.skip.min(state.frames.len());
                 state.frames.drain(..gone);
                 state.skip -= gone;
-                state.cutting = state.skip > 0;
+                state.cutting = state.skip + state.pause > 0;
                 state.fed = Instant::now();
-                if state.pause > 0 {
+                let due = state.held.saturating_sub(state.pause) + BLOCK;
+                if state.pause > 0 && (state.held == 0 || state.frames.len() >= due) {
                     state.pause -= BLOCK;
-                    state.cutting = true;
                     return Some(Block {
                         frames: vec![[0.0; 2]; BLOCK],
                         ratio: state.ratio,
                     });
                 }
             }
-            if !state.cutting && state.frames.len() >= BLOCK {
+            if !state.cutting && state.frames.len() >= state.held + BLOCK {
                 break;
             }
             state = self
@@ -187,8 +191,9 @@ impl Tape {
         state.frames.clear();
         state.sent = 0;
         state.skip = 0;
-        state.pause = 0;
-        state.cutting = false;
+        state.held = state.lead;
+        state.pause = state.lead;
+        state.cutting = state.lead > 0;
         state.rising = true;
         state.ratio = 1.0;
         state.lag = None;
@@ -202,8 +207,17 @@ impl Tape {
         state.sent as f64 / self.format.rate as f64 + waiting / SOURCE as f64
     }
 
+    pub fn lead(&self, seconds: f64) {
+        self.state().lead = frames(seconds).next_multiple_of(BLOCK);
+    }
+
+    pub fn release(&self) {
+        self.state().held = 0;
+        self.ready.notify_one();
+    }
+
     pub fn shift(&self, seconds: f64) {
-        let frames = (seconds.abs() * SOURCE as f64) as usize;
+        let frames = frames(seconds.abs());
         let mut state = self.state();
         if seconds > 0.0 {
             state.skip += frames;
@@ -224,6 +238,10 @@ impl Tape {
     pub fn closed(&self) -> bool {
         self.state().closed
     }
+}
+
+fn frames(seconds: f64) -> usize {
+    (seconds * SOURCE as f64) as usize
 }
 
 fn fade(frames: &mut [Frame], rising: bool, falling: bool) {
@@ -281,6 +299,29 @@ mod tests {
         assert!(levels[0][0] == 1.0 && levels[0][1] < 0.01);
         assert_eq!(levels[1..3], [[0.0; 2]; 2]);
         assert!(levels[3][0] == 0.0 && levels[3][1] > 0.99);
+    }
+
+    #[test]
+    fn lead_is_silence_at_pace_of_sound_which_is_held_whole_until_release() {
+        let tape = Tape::new(FORMAT);
+        let seconds = 2.0 * BLOCK as f64 / SOURCE as f64;
+        tape.lead(seconds);
+        tape.rewind();
+        assert!((tape.head() - seconds).abs() < 1e-9);
+        let level = |block: Block| [block.frames[0][0], block.frames[BLOCK - 1][0]];
+        for expected in [[0.0, 0.0], [0.0, 0.0]] {
+            tape.record(&[[1.0; 2]; BLOCK]);
+            assert_eq!(level(tape.take().unwrap()), expected);
+        }
+        scope(|scope| {
+            let next = scope.spawn(|| level(tape.take().unwrap()));
+            sleep(Duration::from_millis(200));
+            assert!(!next.is_finished());
+            tape.release();
+            let [first, last] = next.join().unwrap();
+            assert!(first == 0.0 && last > 0.99);
+        });
+        assert_eq!(level(tape.take().unwrap()), [1.0, 1.0]);
     }
 
     #[test]

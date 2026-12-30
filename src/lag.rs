@@ -88,10 +88,11 @@ impl Control {
         let lag = self.median();
         let (goal, reach) = match self.goal {
             None => {
-                self.lesson = Some(Lesson::Start(lag));
-                let known = self.start.filter(|&start| usual(lag, start));
-                let goal = known.map_or(lag, |start| start.min(lag)) + self.extra;
-                (goal, if lag > goal { slack(goal) } else { 0.0 })
+                let own = lag - self.extra;
+                self.lesson = Some(Lesson::Start(own));
+                let known = self.start.filter(|&start| usual(own, start));
+                let goal = known.map_or(own, |start| start.min(own)) + self.extra;
+                (goal, slack(goal))
             }
             Some(goal) if usual(lag, goal) => (goal, slack(goal)),
             Some(goal) => (self.raise(goal, now), NEAR),
@@ -201,11 +202,14 @@ mod tests {
     }
 
     #[test]
-    fn stream_keeps_reserve_receiver_started_with_and_adds_learned_extra() {
-        for (extra, shift) in [(0.0, None), (RISE, Some(-RISE))] {
+    fn stream_keeps_reserve_receiver_started_with_and_extra_sent_ahead_without_any_cut() {
+        for extra in [0.0, RISE] {
             let mut stream = Stream::new(extra, None);
-            assert_eq!(stream.shift(0.6, BEAT * 3), shift);
-            assert_eq!(stream.control.learned(), Some(Lesson::Start(0.6)));
+            assert_eq!(stream.shift(0.6 + extra, BEAT * 3), None);
+            let Some(Lesson::Start(own)) = stream.control.learned() else {
+                panic!("start is not learned")
+            };
+            assert!((own - 0.6).abs() < 1e-9, "{own}");
             assert_eq!(stream.shift(0.6 + extra, STEADY), None);
             assert_eq!(stream.control.learned(), None);
         }
