@@ -11,6 +11,7 @@ BeforeAll {
     $states = @{ 0x00000001 = 'on'; 0x10000001 = 'off' }
     $menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\AdzerSound.lnk"
     $desktop = "$env:PUBLIC\Desktop\AdzerSound.lnk"
+    $parameters = "$env:APPDATA\AdzerSound"
     $places = @(
         "$env:ProgramFiles\AdzerSound"
         $menu
@@ -19,6 +20,7 @@ BeforeAll {
         "$entries\VB:VBCABLE {87459874-1236-4469}"
         'HKLM:\Software\AdzerSound'
         $settings
+        $parameters
     )
 
     function Wait-Until([scriptblock]$condition, [int]$seconds = 60) {
@@ -120,12 +122,15 @@ Describe 'a computer without VB-CABLE' {
 
     It 'closes itself and keeps the settings on update' {
         Set-Receiver
+        New-Item $parameters -ItemType Directory
+        Set-Content "$parameters\AdzerSound.toml" '[common]', 'delay.24 = 1.5'
         $running = Get-Process AdzerSound
         $running.Handle | Should -Not -BeNullOrEmpty
         Invoke-Setup $setup '/S' | Should -Be 0
         $running.ExitCode | Should -Be 0
         Wait-Until { (Get-Cable) -contains 'Living room: on' }
         Get-ReceiverName | Should -Be 'Living room'
+        Get-Content "$parameters\AdzerSound.toml" | Should -Be '[common]', 'delay.24 = 1.5'
     }
 
     It 'is as before after removal' {

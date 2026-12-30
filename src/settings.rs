@@ -1,8 +1,8 @@
-use crate::Result;
 use crate::format::{DEPTHS, Format, RATES, STEPS};
 use crate::palette::COLOURS;
 use crate::text::{LANGUAGES, Text};
 use crate::upnp::{Receiver, Renderer};
+use crate::{Result, parameters};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE};
 
@@ -29,16 +29,16 @@ const SEEN: &str = "Seen";
 const STREAM: &str = "Stream";
 const LEFT: &str = "Left";
 const DAY: Duration = Duration::from_secs(24 * 3600);
-const FORGOTTEN: Duration = Duration::from_secs(90 * DAY.as_secs());
 
 pub fn begin() -> Result<()> {
     if CURRENT_USER.open(HOME).is_err() {
         CURRENT_USER.create(HOME)?;
         return set_autostart(true);
     }
+    let limit = parameters::current().common.forget;
     for receiver in receivers() {
         let place = place(&receiver.id);
-        if since(&CURRENT_USER.open(&place)?, SEEN).is_some_and(|gone| gone > FORGOTTEN) {
+        if since(&CURRENT_USER.open(&place)?, SEEN).is_some_and(|gone| gone > limit) {
             CURRENT_USER.remove_tree(&place)?;
             forget_delay(&receiver.id)?;
         }
@@ -55,7 +55,7 @@ pub fn forget() -> Result<()> {
             root.remove_tree(HOME)?;
         }
     }
-    Ok(())
+    parameters::forget()
 }
 
 pub fn own_cable() -> bool {

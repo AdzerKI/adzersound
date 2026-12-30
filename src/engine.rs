@@ -5,7 +5,7 @@ use crate::lag::{Control, Lesson, Step, usual};
 use crate::stream::{self, PATH};
 use crate::tape::{LOST, Tape};
 use crate::upnp::Renderer;
-use crate::{Result, capture, route, settings};
+use crate::{Result, capture, parameters, route, settings};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{sleep, spawn};
@@ -21,8 +21,6 @@ const LOOK: u32 = 20;
 const CHANGE: f64 = 0.06;
 const ECHO: Duration = Duration::from_secs(3);
 const HUSH: Duration = Duration::from_secs(5);
-const RETURN: Duration = Duration::from_secs(60);
-const FILL: f64 = 2.8;
 const NOTICE: f64 = 1.3;
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -101,7 +99,7 @@ impl Shared {
     fn claimed(&self, receiver: &str) -> bool {
         let mut claim = self.claim.lock().unwrap();
         let claim = claim.take_if(|(wanted, _)| wanted == receiver);
-        claim.is_some_and(|(_, since)| since.elapsed() < RETURN)
+        claim.is_some_and(|(_, since)| since.elapsed() < parameters::current().common.wait)
     }
 
     fn awaits(&self, receiver: &str) -> bool {
@@ -117,8 +115,9 @@ impl Shared {
 pub fn run(shared: &Shared, found: &Found) -> Result<()> {
     windows_core::init_mta()?;
     let mut label = None;
-    let left = settings::take_left().filter(|left| *left < RETURN);
-    let mut back = left.map(|_| Instant::now() + RETURN);
+    let wait = parameters::current().common.wait;
+    let left = settings::take_left().filter(|left| *left < wait);
+    let mut back = left.map(|_| Instant::now() + wait);
     loop {
         back = back.filter(|limit| Instant::now() < *limit);
         if back.is_some()
@@ -224,24 +223,20 @@ fn follow(
     let measured = settings::START.all(&link);
     let start = renderer.adapter.reserve(tape.format, &measured);
     let start = start.map(seconds);
-    let (least, early) = (
-        renderer.adapter.least(tape.format),
-        renderer.adapter.early(),
-    );
     let extra = settings::EXTRA.own(&link, tape.format).map(seconds);
     let expected = start.filter(|_| !anew);
-    let rise = renderer.adapter.rise(tape.format);
     let broken = *shared.broken.lock().unwrap();
-    let wait = early.unwrap_or_default();
-    let mut control = Control::new(expected, least, wait, extra, rise, broken);
+    let tuning = parameters::current();
+    let rules = tuning.rules(renderer.adapter, tape.format);
+    let mut control = Control::new(rules, expected, extra, broken);
     let ahead = control.ahead();
     tape.lead(ahead);
     if let Some(goal) = control.goal() {
-        tape.fill(FILL.max(goal + NOTICE));
+        tape.fill(tuning.common.silence.max(goal + NOTICE));
     }
     settings::set_stream(&uri)?;
     renderer.play(&uri, mime, &title)?;
-    let (mut trusted, mut shown) = (anew || early.is_none(), None);
+    let (mut trusted, mut shown) = (anew || rules.early.is_zero(), None);
     let (mut second, mut heard, mut asked) = (None, Instant::now(), Instant::now());
     let keep = |control: &mut Control| {
         *shared.broken.lock().unwrap() = control.broken();
@@ -279,7 +274,7 @@ fn follow(
                 return Ok(());
             }
             let changed = settings::format() != tape.format || settings::title() != title;
-            if changed || shared.anew.load(Ordering::Relaxed) {
+            if changed || parameters::current() != tuning || shared.anew.load(Ordering::Relaxed) {
                 return again();
             }
             shared.claimed(&renderer.id);

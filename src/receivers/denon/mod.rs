@@ -1,26 +1,29 @@
 use super::{Adapter, known};
 use crate::Result;
 use crate::format::{Format, Head};
-use crate::lag::STEP;
 use crate::upnp::PATIENCE;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::time::Duration;
 
-const MAKERS: [&str; 2] = ["denon", "marantz"];
 const PORT: u16 = 23;
 const CHANNELS: &str = "OPINFINS";
 const ACTIVE: char = '2';
 const ANSWER: Duration = Duration::from_millis(400);
-const SHALLOW: u16 = 16;
-const LEAST: f64 = 0.3;
-const EARLY: Duration = Duration::from_secs(25);
 
 pub struct Denon;
 
 impl Adapter for Denon {
-    fn serves(&self, maker: &str) -> bool {
-        MAKERS.iter().any(|known| maker.contains(known))
+    fn makers(&self) -> &'static [&'static str] {
+        &["Denon", "Marantz"]
+    }
+
+    fn section(&self) -> &'static str {
+        "denon"
+    }
+
+    fn usual(&self) -> &'static str {
+        include_str!("parameters.toml")
     }
 
     fn on_network(&self, address: IpAddr) -> Result<bool> {
@@ -40,22 +43,6 @@ impl Adapter for Denon {
             (*reserve as f64 * other.bytes() as f64 / format.bytes() as f64) as u32
         };
         known(format, measured).or_else(|| measured.iter().map(scaled).max())
-    }
-
-    fn least(&self, format: Format) -> Option<f64> {
-        (format.bits <= SHALLOW).then_some(LEAST)
-    }
-
-    fn early(&self) -> Option<Duration> {
-        Some(EARLY)
-    }
-
-    fn rise(&self, format: Format) -> f64 {
-        if format.bits > SHALLOW {
-            2.0 * STEP
-        } else {
-            STEP
-        }
     }
 }
 

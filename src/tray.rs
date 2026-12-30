@@ -1,10 +1,9 @@
 use crate::discovery::Found;
 use crate::engine::{Shared, Status};
 use crate::format::{DEPTHS, Format, RATES, STEPS};
-use crate::lag::STEP;
 use crate::palette::COLOURS;
 use crate::text::LANGUAGES;
-use crate::{Result, endpoint, prompt, route, settings, window};
+use crate::{Result, endpoint, parameters, prompt, route, settings, window};
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::thread::spawn;
@@ -50,11 +49,13 @@ enum Choice {
     Language(&'static str),
     Autostart,
     Connect,
+    Parameters,
     Exit,
 }
 
 #[derive(PartialEq)]
 struct Places {
+    step: f64,
     language: &'static str,
     outputs: Vec<(String, String)>,
     receivers: Vec<(String, String)>,
@@ -164,6 +165,7 @@ fn places(found: &Found) -> Places {
         None => (known.id, text.missing.replace(NAME, &known.name)),
     });
     Places {
+        step: parameters::current().common.step,
         language: text.code,
         outputs: endpoint::own().unwrap_or_default(),
         receivers: receivers.collect(),
@@ -212,6 +214,7 @@ impl Panel {
             .collect();
         let autostart = check(text.autostart, Choice::Autostart);
         let connect = check(text.connect, Choice::Connect);
+        let own = check(text.parameters, Choice::Parameters);
         let exit = check(text.exit, Choice::Exit);
         let steps = text.steps.into_iter().zip(STEPS);
         let steps: Vec<_> = steps
@@ -236,7 +239,7 @@ impl Panel {
         quality.append_items(&entries(&steps))?;
         quality.append_items(&[&PredefinedMenuItem::separator(), &custom])?;
         let nudges = NUDGES.map(|steps| {
-            let label = text.step(steps as f64 * STEP);
+            let label = text.step(steps as f64 * self.places.step);
             check(&label, Choice::Nudge(steps))
         });
         let retune = check(text.retune, Choice::Retune);
@@ -279,6 +282,7 @@ impl Panel {
             &language,
             &autostart.0,
             &connect.0,
+            &own.0,
             &PredefinedMenuItem::separator(),
             &exit.0,
         ])?;
@@ -294,7 +298,7 @@ impl Panel {
             titles,
             colours,
             languages,
-            vec![retune, own_title, autostart, connect, exit],
+            vec![retune, own_title, autostart, connect, own, exit],
         ]
         .concat();
         Ok(())
@@ -355,6 +359,7 @@ impl Panel {
             Choice::Language(code) => settings::set_language(code),
             Choice::Autostart => settings::set_autostart(!settings::autostart()),
             Choice::Connect => settings::set_connect(!settings::connect()),
+            Choice::Parameters => parameters::edit(settings::text()),
             Choice::Exit => Ok(()),
         }
     }
@@ -402,7 +407,11 @@ impl Panel {
                 Choice::Language(code) => *code == text.code,
                 Choice::Autostart => settings::autostart(),
                 Choice::Connect => settings::connect(),
-                Choice::Nudge(_) | Choice::Retune | Choice::OwnTitle | Choice::Exit => false,
+                Choice::Nudge(_)
+                | Choice::Retune
+                | Choice::OwnTitle
+                | Choice::Parameters
+                | Choice::Exit => false,
             });
         }
         let icon = if matches!(status, Status::Playing(_)) {

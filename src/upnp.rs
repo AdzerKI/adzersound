@@ -1,5 +1,5 @@
-use crate::Result;
 use crate::receivers::{Adapter, adapter};
+use crate::{Result, parameters};
 use roxmltree::{Document, Node};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::Arc;
@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 use ureq::Agent;
 
 pub const PATIENCE: Duration = Duration::from_secs(3);
-const KEPT: Duration = Duration::from_secs(150);
 const PLACES: usize = 4;
 const HTTP: u16 = 80;
 const AGENT: &str = env!("CARGO_PKG_NAME");
@@ -75,7 +74,7 @@ impl Renderer {
             id: need(device, "UDN")?.to_owned(),
             name: need(device, "friendlyName")?.to_owned(),
             location: location.to_owned(),
-            adapter: adapter(&maker.to_lowercase()),
+            adapter: adapter(maker),
             seen: Instant::now(),
             address: address(authority(location))?,
             transport: service(TRANSPORT)?,
@@ -168,7 +167,8 @@ pub fn settle(
     known: &[Arc<Renderer>],
     memory: &[Receiver],
 ) -> Vec<Arc<Renderer>> {
-    let late = known.iter().filter(|old| old.seen.elapsed() < KEPT);
+    let offline = parameters::current().common.offline;
+    let late = known.iter().filter(|old| old.seen.elapsed() < offline);
     let late = late.filter(|old| fresh.iter().all(|it| it.id != old.id));
     fresh.extend(late.cloned().collect::<Vec<_>>());
     let away = |it: &Renderer| {
@@ -359,7 +359,7 @@ mod tests {
     fn receiver_missing_one_answer_stays_until_it_moves_or_is_gone() {
         let (cable, wireless) = ("http://10.0.0.2/all.xml", "http://10.0.0.3/all.xml");
         let gone = Renderer {
-            seen: Instant::now() - KEPT,
+            seen: Instant::now() - parameters::current().common.offline,
             ..renderer(cable)
         };
         for (known, fresh, expected) in [

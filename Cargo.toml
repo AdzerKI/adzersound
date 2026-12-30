@@ -11,6 +11,8 @@ path = "src/main.rs"
 fastrand = "2.5"
 roxmltree = "0.21"
 rubato = { version = "5.2", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "preserve_order", "serde", "std"] }
 ureq = { version = "3.6", default-features = false }
 
 [target.'cfg(windows)'.dependencies]

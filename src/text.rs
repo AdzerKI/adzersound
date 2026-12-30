@@ -1,5 +1,6 @@
 use crate::format::{Format, STEPS};
 use crate::palette::COLOURS;
+use crate::parameters::LIMITS;
 
 pub static LANGUAGES: [Text; 2] = [
     Text {
@@ -23,6 +24,21 @@ pub static LANGUAGES: [Text; 2] = [
         language: "Language",
         autostart: "Start with Windows",
         connect: "Connect to the receiver on start",
+        parameters: "Advanced settings…",
+        preface: "AdzerSound settings. To change a value, remove # at the start of its line and enter your number, with a decimal point.\nA saved change works at once, a wrong number is ignored.",
+        common: "The whole program and equipment without a section below",
+        about: [
+            "Starting delay of the sound at 24, 16 and 8 bit, seconds; after breaks the program adds to it by itself",
+            "What a repeated break adds to the delay, seconds",
+            "Time from the start of the stream or a break until the delay is cut to the starting one, seconds",
+            "A break this soon after the last one is a repeated one, seconds",
+            "Breaks this close to each other are counted as one, seconds",
+            "A step of + and − in the Delay menu, seconds",
+            "Silence at the start of the stream for the equipment to fill its memory, seconds",
+            "How long to wait for a chosen receiver that is offline, seconds",
+            "A receiver without an answer for longer is offline, seconds",
+            "A receiver without an answer for longer leaves the menu, days",
+        ],
         exit: "Exit",
         leave: "Close AdzerSound?",
         left: "The receiver will stop playing the sound of this computer. To open the program again, find AdzerSound in the Start menu.",
@@ -72,6 +88,21 @@ pub static LANGUAGES: [Text; 2] = [
         language: "Язык",
         autostart: "Запускать с Windows",
         connect: "Подключать ресивер при запуске",
+        parameters: "Расширенные настройки…",
+        preface: "Настройки AdzerSound. Чтобы изменить значение, уберите # в начале строки и впишите своё число, дробное — с точкой.\nСохранённое действует сразу, неверное число программа не берёт.",
+        common: "Вся программа и оборудование без своего раздела ниже",
+        about: [
+            "Начальная задержка звука на 24, 16 и 8 бит, секунды; после прерываний программа прибавляет к ней сама",
+            "Прибавка к задержке после повторного прерывания, секунды",
+            "Срок от начала потока или прерывания до снижения задержки к начальной, секунды",
+            "Прерывание в этот срок после прежнего — повторное, секунды",
+            "Прерывания в этот срок друг от друга считаются одним, секунды",
+            "Шаг «+» и «−» в меню «Задержка», секунды",
+            "Тишина в начале потока, из неё оборудование набирает запас звука, секунды",
+            "Сколько ждать выбранный ресивер, который не в сети, секунды",
+            "Ресивер без ответа дольше этого срока — «не в сети», секунды",
+            "Ресивер без ответа дольше этого срока уходит из меню, дни",
+        ],
         exit: "Выход",
         leave: "Закрыть AdzerSound?",
         left: "Ресивер перестанет играть звук компьютера. Чтобы открыть программу снова, найдите AdzerSound в меню «Пуск».",
@@ -109,6 +140,10 @@ pub struct Text {
     pub language: &'static str,
     pub autostart: &'static str,
     pub connect: &'static str,
+    pub parameters: &'static str,
+    pub preface: &'static str,
+    pub common: &'static str,
+    pub about: [&'static str; LIMITS.len()],
     pub exit: &'static str,
     pub leave: &'static str,
     pub left: &'static str,
@@ -139,7 +174,7 @@ impl Text {
     }
 
     pub fn step(&self, value: f64) -> String {
-        let number = format!("{value:+.1}").replace('-', "−");
+        let number = format!("{value:+}").replace('-', "−");
         format!("{} {}", self.number(&number), self.second)
     }
 

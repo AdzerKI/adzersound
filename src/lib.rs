@@ -11,6 +11,7 @@ pub mod format;
 pub mod hum;
 pub mod lag;
 pub mod palette;
+pub mod parameters;
 #[cfg(windows)]
 pub mod prompt;
 pub mod receivers;

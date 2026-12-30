@@ -1,0 +1,10 @@
+[common]
+delay = { 24 = 1.4, 16 = 1.4, 8 = 1.4 }
+rise = { 24 = 0.2, 16 = 0.2, 8 = 0.2 }
+repeat = 600
+same = 10
+step = 0.1
+silence = 2.8
+wait = 60
+offline = 150
+forget = 90

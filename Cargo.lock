@@ -25,6 +25,8 @@ dependencies = [
  "resvg",
  "roxmltree",
  "rubato",
+ "serde",
+ "toml",
  "tray-icon",
  "ureq",
  "wasapi",
