@@ -1,7 +1,7 @@
 use crate::discovery::Found;
 use crate::endpoint::{self, Knob};
 use crate::format::SOURCE;
-use crate::lag::{Control, Lesson, Step, rise, usual};
+use crate::lag::{Control, Lesson, Step, usual};
 use crate::stream::{self, PATH};
 use crate::tape::{LOST, Tape};
 use crate::upnp::Renderer;
@@ -21,6 +21,7 @@ const LOOK: u32 = 20;
 const CHANGE: f64 = 0.06;
 const ECHO: Duration = Duration::from_secs(3);
 const HUSH: Duration = Duration::from_secs(5);
+const RETURN: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Status {
@@ -69,11 +70,13 @@ impl Shared {
     pub fn leave(&self) {
         self.leaving.store(true, Ordering::Relaxed);
         let limit = Instant::now() + LOST;
-        while matches!(self.status(), Status::Joining | Status::Playing(_))
-            && Instant::now() < limit
-        {
+        while self.engaged() && Instant::now() < limit {
             sleep(POLL);
         }
+    }
+
+    pub fn engaged(&self) -> bool {
+        matches!(self.status(), Status::Joining | Status::Playing(_))
     }
 
     pub fn status(&self) -> Status {
@@ -110,7 +113,18 @@ impl Shared {
 pub fn run(shared: &Shared, found: &Found) -> Result<()> {
     windows_core::init_mta()?;
     let mut label = None;
+    let left = settings::take_left().filter(|left| *left < RETURN);
+    let mut back = left.map(|_| Instant::now() + RETURN);
     loop {
+        back = back.filter(|limit| Instant::now() < *limit);
+        if back.is_some()
+            && directed()
+            && let Some(receiver) = settings::receiver()
+            && found.pick(&receiver.id).is_some()
+        {
+            shared.claim(&receiver.id);
+            back = None;
+        }
         if let Some(receiver) = settings::receiver()
             && label.as_ref() != Some(&receiver.name)
             && endpoint::label(&receiver.name).is_ok()
@@ -206,13 +220,21 @@ fn follow(
     let measured = settings::START.all(&link);
     let start = renderer.adapter.reserve(tape.format, &measured);
     let start = start.map(seconds);
-    let least = renderer.adapter.least(tape.format);
+    let (least, early) = (
+        renderer.adapter.least(tape.format),
+        renderer.adapter.early(),
+    );
     let extra = settings::EXTRA.own(&link, tape.format).map(seconds);
     let expected = start.filter(|_| !anew);
-    let (rise, broken) = (rise(tape.format.bits), *shared.broken.lock().unwrap());
-    let mut control = Control::new(expected, least, extra, rise, broken);
+    let rise = renderer.adapter.rise(tape.format);
+    let broken = *shared.broken.lock().unwrap();
+    let wait = early.unwrap_or_default();
+    let mut control = Control::new(expected, least, wait, extra, rise, broken);
     let ahead = control.ahead();
     tape.lead(ahead);
+    if least.is_some() && early.is_none() {
+        tape.mute();
+    }
     settings::set_stream(&uri)?;
     renderer.play(&uri, mime, &title)?;
     let (mut trusted, mut shown) = (anew, None);
@@ -294,6 +316,9 @@ fn follow(
                     Step::Hold => {}
                     Step::Ratio(ratio) => tape.steer(ratio),
                     Step::Shift(excess) => tape.shift(excess),
+                }
+                if control.settled() {
+                    tape.sound();
                 }
                 keep(&mut control)?;
                 shared.spare.store(control.spare(), Ordering::Relaxed);

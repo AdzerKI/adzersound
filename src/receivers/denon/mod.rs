@@ -1,6 +1,7 @@
 use super::{Adapter, known};
 use crate::Result;
 use crate::format::{Format, Head};
+use crate::lag::STEP;
 use crate::upnp::PATIENCE;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
@@ -13,6 +14,7 @@ const ACTIVE: char = '2';
 const ANSWER: Duration = Duration::from_millis(400);
 const SHALLOW: u16 = 16;
 const LEAST: f64 = 0.3;
+const EARLY: Duration = Duration::from_secs(25);
 
 pub struct Denon;
 
@@ -42,6 +44,18 @@ impl Adapter for Denon {
 
     fn least(&self, format: Format) -> Option<f64> {
         (format.bits <= SHALLOW).then_some(LEAST)
+    }
+
+    fn early(&self) -> Option<Duration> {
+        Some(EARLY)
+    }
+
+    fn rise(&self, format: Format) -> f64 {
+        if format.bits > SHALLOW {
+            2.0 * STEP
+        } else {
+            STEP
+        }
     }
 }
 

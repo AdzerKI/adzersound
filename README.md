@@ -17,7 +17,7 @@ A Windows app that streams Hi-Res sound to AV receivers and other UPnP (DLNA) eq
 ## Requirements
 
 - 64-bit Windows 10 or later
-- an AV receiver or other UPnP (DLNA) equipment on the same network, LAN or Wi-Fi; tested with Denon AVR-X1800H
+- an AV receiver or other UPnP (DLNA) equipment on the same network, LAN or Wi-Fi; tested with Denon AVR-X1800H and TCL 85C8L TV
 - [VB-CABLE](https://vb-cable.com) (donationware), installed with the program
 
 ## Installation

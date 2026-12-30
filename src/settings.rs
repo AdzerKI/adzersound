@@ -3,6 +3,7 @@ use crate::format::{DEPTHS, Format, RATES, STEPS};
 use crate::palette::COLOURS;
 use crate::text::{LANGUAGES, Text};
 use crate::upnp::Renderer;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 
 const HOME: &str = "Software\\AdzerSound";
@@ -24,6 +25,7 @@ const RECEIVER: &str = "Receiver";
 const RECEIVER_NAME: &str = "ReceiverName";
 const LOCATION: &str = "ReceiverLocation";
 const STREAM: &str = "Stream";
+const LEFT: &str = "Left";
 
 pub struct Receiver {
     pub id: String,
@@ -206,6 +208,18 @@ pub fn stream() -> Option<String> {
 
 pub fn set_stream(uri: &str) -> Result<()> {
     Ok(CURRENT_USER.create(HOME)?.set_string(STREAM, uri)?)
+}
+
+pub fn take_left() -> Option<Duration> {
+    let home = CURRENT_USER.create(HOME).ok()?;
+    let left = UNIX_EPOCH + Duration::from_secs(home.get_u64(LEFT).ok()?);
+    home.remove_value(LEFT).ok()?;
+    SystemTime::now().duration_since(left).ok()
+}
+
+pub fn set_left() -> Result<()> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    Ok(CURRENT_USER.create(HOME)?.set_u64(LEFT, now.as_secs())?)
 }
 
 pub fn connect() -> bool {

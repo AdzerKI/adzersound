@@ -3,14 +3,11 @@ use std::time::{Duration, Instant};
 
 const WINDOW: usize = 7;
 const SETTLED: usize = 3;
-const EARLY: Duration = Duration::from_secs(25);
 const STEADY: Duration = Duration::from_secs(600);
 const NEAR: f64 = 0.15;
 const SLACK: f64 = 0.3;
 const SHARE: f64 = 0.5;
 const SAME: Duration = Duration::from_secs(10);
-const SHALLOW: u16 = 16;
-const RISE: f64 = 2.0 * STEP;
 const PACE: f64 = 0.003;
 const GAIN: f64 = 2.0 * PACE;
 const LEARN: f64 = PACE * PACE;
@@ -34,6 +31,7 @@ pub struct Control {
     start: Option<f64>,
     least: Option<f64>,
     uncut: Option<f64>,
+    early: Duration,
     extra: f64,
     rise: f64,
     drift: f64,
@@ -50,6 +48,7 @@ impl Control {
     pub fn new(
         start: Option<f64>,
         least: Option<f64>,
+        early: Duration,
         extra: Option<f64>,
         rise: f64,
         broken: Option<Instant>,
@@ -58,6 +57,7 @@ impl Control {
             start,
             least,
             uncut: least,
+            early,
             extra: extra.unwrap_or(0.0),
             rise,
             drift: 0.0,
@@ -102,6 +102,10 @@ impl Control {
         self.goal
     }
 
+    pub fn settled(&self) -> bool {
+        self.goal.is_some() && self.uncut.is_none()
+    }
+
     pub fn spare(&self) -> bool {
         self.extra > STEP / 2.0
     }
@@ -128,9 +132,14 @@ impl Control {
             return Step::Hold;
         }
         let lag = self.median();
-        let least = self.uncut.take_if(|_| now - begun > EARLY);
+        let least = self.uncut.take_if(|_| now - begun > self.early);
         let (goal, reach) = match (self.goal, least) {
-            (_, Some(least)) => (least + self.extra, NEAR),
+            (goal, Some(least)) => {
+                if goal.is_none() {
+                    self.lesson = Some(Lesson::Start(lag));
+                }
+                (least + self.extra, NEAR)
+            }
             (None, None) => {
                 let own = lag - self.ahead();
                 self.lesson = Some(Lesson::Start(own));
@@ -173,7 +182,7 @@ impl Control {
     }
 
     fn raise(&mut self, goal: f64, now: Instant) -> f64 {
-        if self.begun.is_none_or(|begun| now - begun < EARLY) {
+        if self.begun.is_none_or(|begun| now - begun < self.early) {
             return goal;
         }
         if self.broken.is_some_and(|last| now - last < SAME) {
@@ -195,10 +204,6 @@ impl Control {
     }
 }
 
-pub fn rise(bits: u16) -> f64 {
-    if bits > SHALLOW { RISE } else { STEP }
-}
-
 pub fn usual(lag: f64, known: f64) -> bool {
     lag - known <= slack(known)
 }
@@ -212,6 +217,8 @@ mod tests {
     use super::*;
 
     const BEAT: Duration = Duration::from_millis(800);
+    const EARLY: Duration = Duration::from_secs(25);
+    const RISE: f64 = 2.0 * STEP;
 
     struct Stream {
         control: Control,
@@ -225,7 +232,7 @@ mod tests {
 
         fn known(start: Option<f64>, extra: f64, broken: Option<Instant>) -> Self {
             Self {
-                control: Control::new(start, None, Some(extra), RISE, broken),
+                control: Control::new(start, None, EARLY, Some(extra), RISE, broken),
                 now: Instant::now(),
             }
         }
@@ -283,7 +290,7 @@ mod tests {
     fn reserve_that_may_be_cut_goes_down_once_receiver_settles_and_never_below_least() {
         for (extra, cut) in [(0.0, 3.7), (1.0, 2.7)] {
             let mut stream = Stream {
-                control: Control::new(Some(3.0), Some(0.3), Some(extra), STEP, None),
+                control: Control::new(Some(3.0), Some(0.3), EARLY, Some(extra), STEP, None),
                 now: Instant::now(),
             };
             assert_eq!(stream.control.ahead(), 0.0);
@@ -296,6 +303,19 @@ mod tests {
             assert!((stream.control.goal().unwrap() - 0.3).abs() < 1e-9);
             assert!(!stream.control.spare());
         }
+    }
+
+    #[test]
+    fn reserve_cut_at_once_goes_down_with_first_known_lag() {
+        let mut stream = Stream {
+            control: Control::new(None, Some(1.4), Duration::ZERO, None, RISE, None),
+            now: Instant::now(),
+        };
+        assert_eq!(stream.shift(2.3, BEAT * 2), None);
+        assert!(!stream.control.settled());
+        assert_eq!(stream.shift(2.3, BEAT), Some(0.9));
+        assert!(stream.control.settled());
+        assert_eq!(stream.control.learned(), Some(Lesson::Start(2.3)));
     }
 
     #[test]
@@ -325,7 +345,7 @@ mod tests {
             (Some(RISE), -2, BEAT * 4, 0.8, Some(Lesson::Extra(RISE))),
         ] {
             let mut stream = Stream {
-                control: Control::new(None, Some(0.3), extra, RISE, None),
+                control: Control::new(None, Some(0.3), EARLY, extra, RISE, None),
                 now: Instant::now(),
             };
             assert_eq!(stream.shift(3.0, EARLY), None);

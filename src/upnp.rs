@@ -9,6 +9,7 @@ use ureq::Agent;
 pub const PATIENCE: Duration = Duration::from_secs(3);
 const KEPT: Duration = Duration::from_secs(150);
 const HTTP: u16 = 80;
+const AGENT: &str = env!("CARGO_PKG_NAME");
 const RENDERER: &str = "urn:schemas-upnp-org:device:MediaRenderer:";
 const TRANSPORT: &str = "urn:schemas-upnp-org:service:AVTransport:";
 const RENDERING: &str = "urn:schemas-upnp-org:service:RenderingControl:";
@@ -179,6 +180,7 @@ fn agent() -> Agent {
     Agent::config_builder()
         .timeout_global(Some(PATIENCE))
         .proxy(None)
+        .user_agent(AGENT)
         .build()
         .into()
 }

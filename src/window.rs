@@ -1,6 +1,6 @@
 use crate::Result;
 use crate::engine::Shared;
-use crate::settings::NAME;
+use crate::settings::{self, NAME};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW,
@@ -60,6 +60,9 @@ unsafe extern "system" fn answer(
 unsafe fn leave(window: HWND) {
     let shared = unsafe { (GetWindowLongPtrW(window, GWLP_USERDATA) as *const Shared).as_ref() };
     if let Some(shared) = shared {
+        if shared.engaged() {
+            let _ = settings::set_left();
+        }
         shared.leave();
     }
 }

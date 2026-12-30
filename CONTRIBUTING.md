@@ -22,6 +22,9 @@ After a break the sound resumes by itself only on brands with an adapter. An ada
 - `sounding`: there is a signal at the input
 - `head`: the MIME type, length and header of the stream
 - `reserve`: the delay for a quality not measured yet
+- `least`: the delay the stream is cut to once it plays, `None` if the brand loses the sound after a cut
+- `early`: the time from the start or a break to the cut, `None` to make the cut in silence before the sound
+- `rise`: what a repeated break adds to the delay
 
 ## Languages
 
