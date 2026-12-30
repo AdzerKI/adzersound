@@ -1,5 +1,5 @@
 pub const COLOURS: [(&str, [&str; 2]); 7] = [
-    ("green", ["#44d62c", "#1a9c0f"]),
+    ("green", ["#40ba38", "#1a9c0f"]),
     ("yellow", ["#ffe600", "#a67c00"]),
     ("orange", ["#ff7a00", "#f05a00"]),
     ("red", ["#ff2b3d", "#e6001f"]),
