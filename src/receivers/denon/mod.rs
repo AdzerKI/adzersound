@@ -1,6 +1,6 @@
 use super::{Adapter, known};
 use crate::Result;
-use crate::format::Format;
+use crate::format::{Format, Head};
 use crate::upnp::PATIENCE;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
@@ -27,6 +27,10 @@ impl Adapter for Denon {
 
     fn sounding(&self, address: IpAddr) -> Result<bool> {
         Ok(signal(&ask(address, &format!("{CHANNELS} ?"))?))
+    }
+
+    fn head(&self, format: Format) -> Head {
+        format.rf64()
     }
 
     fn reserve(&self, format: Format, measured: &[(Format, u32)]) -> Option<u32> {

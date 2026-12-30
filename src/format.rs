@@ -1,5 +1,7 @@
 const CHANNELS: u16 = 2;
+const MIME: &str = "audio/wav";
 const HEADER: u64 = 80;
+const RIFF: u32 = 44;
 const SPAN: u64 = 7 * 24 * 3600;
 pub const SOURCE: u32 = 48_000;
 pub const RATES: [u32; 4] = [192_000, 96_000, 48_000, 44_100];
@@ -20,7 +22,8 @@ pub struct Format {
 
 pub struct Head {
     pub mime: &'static str,
-    pub length: u64,
+    pub length: Option<u64>,
+    pub seconds: f64,
     pub header: Vec<u8>,
 }
 
@@ -52,6 +55,32 @@ impl Format {
         header.extend(self.sound().to_le_bytes());
         header.extend((SPAN * self.rate as u64).to_le_bytes());
         header.extend(0u32.to_le_bytes());
+        self.describe(&mut header, u32::MAX);
+        Head {
+            mime: MIME,
+            length: Some(length),
+            seconds: SPAN as f64,
+            header,
+        }
+    }
+
+    pub fn riff(self) -> Head {
+        let room = i32::MAX as u32 - RIFF;
+        let sound = room - room % self.frame() as u32;
+        let mut header = Vec::with_capacity(RIFF as usize);
+        header.extend(b"RIFF");
+        header.extend((RIFF - 8 + sound).to_le_bytes());
+        header.extend(b"WAVE");
+        self.describe(&mut header, sound);
+        Head {
+            mime: MIME,
+            length: None,
+            seconds: sound as f64 / self.bytes() as f64,
+            header,
+        }
+    }
+
+    fn describe(self, header: &mut Vec<u8>, sound: u32) {
         header.extend(b"fmt ");
         header.extend(16u32.to_le_bytes());
         header.extend(1u16.to_le_bytes());
@@ -61,12 +90,7 @@ impl Format {
         header.extend(self.frame().to_le_bytes());
         header.extend(self.bits.to_le_bytes());
         header.extend(b"data");
-        header.extend(u32::MAX.to_le_bytes());
-        Head {
-            mime: "audio/wav",
-            length,
-            header,
-        }
+        header.extend(sound.to_le_bytes());
     }
 
     pub fn encode(self, samples: &[f32]) -> Vec<u8> {
@@ -103,6 +127,22 @@ mod tests {
                 Format::new(44_100, bits).encode(&[0.0, 2.0, -2.0]),
                 expected
             );
+        }
+    }
+
+    #[test]
+    fn stream_without_length_names_whole_frames_below_two_gigabytes() {
+        for (format, minutes) in [
+            (Format::new(44_100, 16), 202),
+            (Format::new(192_000, 24), 31),
+        ] {
+            let head = format.riff();
+            assert_eq!(head.header.len(), RIFF as usize);
+            let size = |at: usize| u32::from_le_bytes(head.header[at..at + 4].try_into().unwrap());
+            let sound = size(40);
+            assert_eq!(size(4), sound + 36);
+            assert!(sound < i32::MAX as u32 && sound.is_multiple_of(format.frame() as u32));
+            assert_eq!((head.seconds / 60.0) as u32, minutes);
         }
     }
 

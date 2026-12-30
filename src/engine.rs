@@ -98,6 +98,10 @@ impl Shared {
         claim.take_if(|wanted| wanted == receiver).is_some()
     }
 
+    fn awaits(&self, receiver: &str) -> bool {
+        self.claim.lock().unwrap().as_deref() == Some(receiver)
+    }
+
     fn show(&self, status: Status) {
         *self.status.lock().unwrap() = status;
     }
@@ -145,6 +149,7 @@ fn step(shared: &Shared, found: &Found) -> Status {
         }
         match renderer.free(settings::stream().as_deref()) {
             Ok(true) => {}
+            Ok(false) if shared.status() == Status::Refused => return Status::Refused,
             Ok(false) => return Status::Busy,
             Err(_) => return Status::Missing,
         }
@@ -153,9 +158,13 @@ fn step(shared: &Shared, found: &Found) -> Status {
         }
     }
     shared.choose();
-    match play(&renderer, shared, found) {
-        Ok(()) => Status::Quiet,
+    let outcome = play(&renderer, shared, found);
+    let untouched = directed() && settings::receiver().is_some_and(|it| it.id == receiver.id);
+    let unheard = shared.status() == Status::Joining && untouched && !shared.awaits(&receiver.id);
+    match outcome {
         Err(_) => Status::Refused,
+        Ok(()) if unheard && !renderer.free(None).unwrap_or(true) => Status::Refused,
+        Ok(()) => Status::Quiet,
     }
 }
 
@@ -175,7 +184,7 @@ fn follow(
     found: &Found,
 ) -> Result<()> {
     let head = renderer.adapter.head(tape.format);
-    let mime = head.mime;
+    let (mime, end) = (head.mime, head.seconds - LOST.as_secs_f64());
     let port = stream::start(tape.clone(), head)?;
     let uri = format!("http://{}:{port}{PATH}", renderer.local()?);
     let (knob, turned) = (renderer.clone(), tape.clone());
@@ -230,7 +239,7 @@ fn follow(
             }
             keep(&mut control)?;
         }
-        if tape.deaf() {
+        if tape.deaf() || tape.head() > end {
             return again();
         }
         if asked.elapsed() > WATCH {

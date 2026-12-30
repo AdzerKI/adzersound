@@ -43,10 +43,14 @@ fn answer(mut stream: TcpStream, tape: &Tape, head: &Head) -> Result<()> {
     let mut request = String::new();
     let mut lines = BufReader::new(stream.try_clone()?);
     while lines.read_line(&mut request)? > 2 {}
+    let size = match head.length {
+        Some(length) => format!("Content-Length: {length}"),
+        None => "Connection: close".to_owned(),
+    };
     write!(
         stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nTransferMode.dlna.org: Streaming\r\nContent-Length: {}\r\n\r\n",
-        head.mime, head.length
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nTransferMode.dlna.org: Streaming\r\n{size}\r\n\r\n",
+        head.mime
     )?;
     if !request.starts_with("GET ") {
         return Ok(());
@@ -99,7 +103,7 @@ mod tests {
     fn renderer_gets_header_and_recorded_sound() {
         let tape = Arc::new(Tape::new(FINEST));
         let sent = FINEST.rf64();
-        let (mime, length) = (sent.mime, sent.length);
+        let (mime, length) = (sent.mime, sent.length.unwrap());
         let port = start(tape.clone(), sent).unwrap();
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
         write!(stream, "GET {PATH} HTTP/1.1\r\nHost: test\r\n\r\n").unwrap();
