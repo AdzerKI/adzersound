@@ -34,7 +34,7 @@ fn main() -> Result<()> {
     spawn(move || search.run());
     let (playing, receivers) = (shared.clone(), found.clone());
     spawn(move || engine::run(&playing, &receivers));
-    tray::run(&shared, &found)
+    tray::run(shared, found)
 }
 
 fn first() -> Result<bool> {

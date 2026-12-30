@@ -24,6 +24,10 @@ pub trait Adapter: Send + Sync {
     fn reserve(&self, format: Format, measured: &[(Format, u32)]) -> Option<u32> {
         known(format, measured)
     }
+
+    fn least(&self, _format: Format) -> Option<f64> {
+        None
+    }
 }
 
 struct Standard;

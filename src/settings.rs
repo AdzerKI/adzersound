@@ -120,6 +120,13 @@ impl Measures {
             .collect()
     }
 
+    pub fn own(&self, link: &str, format: Format) -> Option<u32> {
+        CURRENT_USER
+            .open(self.0)
+            .and_then(|known| known.get_u32(pair(link, format)))
+            .ok()
+    }
+
     pub fn keep(&self, link: &str, format: Format, seconds: f64) -> Result<()> {
         let milliseconds = (seconds * 1000.0).round() as u32;
         Ok(CURRENT_USER

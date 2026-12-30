@@ -1,8 +1,7 @@
 use crate::discovery::Found;
 use crate::endpoint::{self, Knob};
 use crate::format::SOURCE;
-use crate::lag::{Control, Lesson, Step, usual};
-use crate::settings::Measures;
+use crate::lag::{Control, Lesson, RISE, Step, usual};
 use crate::stream::{self, PATH};
 use crate::tape::{LOST, Tape};
 use crate::upnp::Renderer;
@@ -176,18 +175,19 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
     }
     let title = settings::title();
     let link = renderer.link();
-    let known = |measures: &Measures| {
-        let measured = measures.all(&link);
-        renderer
-            .adapter
-            .reserve(tape.format, &measured)
-            .map(seconds)
-    };
-    let start = known(&settings::START);
-    let extra = known(&settings::EXTRA).unwrap_or_default();
+    let measured = settings::START.all(&link);
+    let start = renderer.adapter.reserve(tape.format, &measured);
+    let start = start.map(seconds);
+    let least = renderer.adapter.least(tape.format);
+    let extra = settings::EXTRA.own(&link, tape.format);
+    let extra = extra.map_or(least.map_or(0.0, |_| RISE), seconds);
     let expected = start.filter(|_| !anew);
-    let mut control = Control::new(expected, extra, *shared.broken.lock().unwrap());
-    tape.lead(extra);
+    let mut control = Control::new(expected, least, extra, *shared.broken.lock().unwrap());
+    let ahead = control.ahead();
+    tape.lead(ahead);
+    if least.is_some() {
+        tape.hush();
+    }
     renderer.play(&uri, mime, &title)?;
     let (mut trusted, mut shown) = (anew, None);
     let (mut second, mut heard, mut asked) = (None, Instant::now(), Instant::now());
@@ -228,6 +228,17 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
             shared.claimed(&renderer.id);
             asked = Instant::now();
         }
+        let steps = shared.steps.load(Ordering::Relaxed);
+        if steps != 0
+            && let Some(change) = control.nudge(steps)
+        {
+            shared.steps.fetch_sub(steps, Ordering::Relaxed);
+            tape.shift(-change);
+            keep(&mut control)?;
+            shared.spare.store(control.spare(), Ordering::Relaxed);
+            shown = control.goal();
+            shared.show(Status::Playing(shown));
+        }
         let before = heard;
         let Ok(position) = renderer.position() else {
             sleep(POLL);
@@ -242,25 +253,20 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
             if before.elapsed() < SHARP {
                 let lag = tape.head() - at as f64;
                 tape.trail(lag);
-                trusted |= start.is_some_and(|start| usual(lag - extra, start));
+                trusted |= start.is_some_and(|start| usual(lag - ahead, start));
                 if !trusted {
                     shared.retune();
                     return again();
                 }
                 match control.observe(lag, heard) {
                     Step::Hold => {}
-                    Step::Ratio(ratio) => tape.steer(ratio),
+                    Step::Ratio(ratio) => {
+                        tape.steer(ratio);
+                        tape.reveal();
+                    }
                     Step::Shift(excess) => tape.shift(excess),
                 }
                 keep(&mut control)?;
-                let steps = shared.steps.load(Ordering::Relaxed);
-                if steps != 0
-                    && let Some(change) = control.nudge(steps)
-                {
-                    shared.steps.fetch_sub(steps, Ordering::Relaxed);
-                    tape.shift(-change);
-                    keep(&mut control)?;
-                }
                 shared.spare.store(control.spare(), Ordering::Relaxed);
                 if let Some(lag) = control.lag()
                     && shown.is_none_or(|shown: f64| (shown - lag).abs() > CHANGE)

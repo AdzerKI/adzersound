@@ -11,6 +11,8 @@ const PORT: u16 = 23;
 const CHANNELS: &str = "OPINFINS";
 const ACTIVE: char = '2';
 const ANSWER: Duration = Duration::from_millis(400);
+const SHALLOW: u16 = 16;
+const LEAST: f64 = 0.1;
 
 pub struct Denon;
 
@@ -32,6 +34,10 @@ impl Adapter for Denon {
             (*reserve as f64 * other.bytes() as f64 / format.bytes() as f64) as u32
         };
         known(format, measured).or_else(|| measured.iter().map(scaled).max())
+    }
+
+    fn least(&self, format: Format) -> Option<f64> {
+        (format.bits <= SHALLOW).then_some(LEAST)
     }
 }
 

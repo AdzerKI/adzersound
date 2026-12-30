@@ -5,21 +5,35 @@ use crate::lag::STEP;
 use crate::palette::COLOURS;
 use crate::text::LANGUAGES;
 use crate::{Result, endpoint, prompt, route, settings, window};
+use std::cell::RefCell;
+use std::sync::Arc;
 use std::thread::spawn;
 use tray_icon::menu::{
-    CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+    CheckMenuItem, ContextMenu, IsMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem,
+    Submenu,
 };
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, MSG, SetTimer, SetWindowTextW, TranslateMessage, WM_TIMER,
+    CallNextHookEx, DispatchMessageW, EnumThreadWindows, GetClassNameW, GetMessageW, HMENU, MSG,
+    MSGF_MENU, MenuItemFromPoint, SetTimer, SetWindowTextW, SetWindowsHookExW, TranslateMessage,
+    WH_MSGFILTER, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_TIMER,
 };
-use windows_core::HSTRING;
+use windows_core::{BOOL, HSTRING};
 
 const REFRESH: u32 = 500;
 const SURVEY: u32 = 6;
 const STILL: u16 = 2 * COLOURS.len() as u16 + 1;
 const NAME: &str = "{name}";
+const NUDGES: [i32; 2] = [1, -1];
+const ABOVE: i32 = 2;
+const POPUP: &str = "#32768";
+
+thread_local! {
+    static PANEL: RefCell<Option<Panel>> = const { RefCell::new(None) };
+}
 
 #[derive(Clone, PartialEq)]
 enum Choice {
@@ -47,21 +61,31 @@ struct Places {
     titles: Vec<String>,
 }
 
-struct Panel<'a> {
-    shared: &'a Shared,
-    found: &'a Found,
+struct Panel {
+    shared: Arc<Shared>,
+    found: Found,
     icon: TrayIcon,
     places: Places,
     status: MenuItem,
+    ladder: HMENU,
     items: Vec<(CheckMenuItem, Choice)>,
     shown: Option<(String, u16)>,
     beat: u32,
 }
 
-pub fn run(shared: &Shared, found: &Found) -> Result<()> {
-    window::open(shared)?;
-    let mut panel = Panel::new(shared, found)?;
-    unsafe { SetTimer(None, 0, REFRESH, None) };
+pub fn run(shared: Arc<Shared>, found: Found) -> Result<()> {
+    window::open(&shared)?;
+    PANEL.set(Some(Panel::new(shared.clone(), found)?));
+    let outcome = pump(&shared);
+    PANEL.take();
+    outcome
+}
+
+fn pump(shared: &Shared) -> Result<()> {
+    unsafe {
+        SetWindowsHookExW(WH_MSGFILTER, Some(sift), None, GetCurrentThreadId())?;
+        SetTimer(None, 0, REFRESH, None);
+    }
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
         unsafe {
@@ -71,25 +95,59 @@ pub fn run(shared: &Shared, found: &Found) -> Result<()> {
         let mut stale = message.message == WM_TIMER;
         while let Ok(event) = MenuEvent::receiver().try_recv() {
             stale = true;
-            let choice = panel.items.iter().find(|(item, _)| event.id() == item.id());
-            match choice.map(|(_, choice)| choice.clone()) {
+            match with(|panel| panel.choice(event.id())).flatten() {
                 Some(Choice::Exit) if prompt::leave(settings::text())? => {
                     let outcome = route::to_computer();
                     shared.leave();
                     return outcome;
                 }
                 Some(choice) => {
-                    let _ = panel.act(&choice);
-                    panel.survey()?;
+                    let survey = |panel: &mut Panel| {
+                        let _ = panel.act(&choice);
+                        panel.survey()
+                    };
+                    with(survey).transpose()?;
                 }
                 None => {}
             }
         }
         if stale {
-            panel.show()?;
+            with(Panel::show).transpose()?;
         }
     }
     Ok(())
+}
+
+fn with<T>(act: impl FnOnce(&mut Panel) -> T) -> Option<T> {
+    PANEL.with(|panel| Some(act(panel.try_borrow_mut().ok()?.as_mut()?)))
+}
+
+unsafe extern "system" fn sift(code: i32, word: WPARAM, long: LPARAM) -> LRESULT {
+    if code == MSGF_MENU as i32 {
+        let message = unsafe { &*(long.0 as *const MSG) };
+        let taken = match message.message {
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => with(|panel| panel.press(message.pt, true)),
+            WM_LBUTTONUP => with(|panel| panel.press(message.pt, false)),
+            WM_TIMER => with(|panel| panel.refresh().is_err()),
+            _ => None,
+        };
+        if taken == Some(true) {
+            return LRESULT(1);
+        }
+    }
+    unsafe { CallNextHookEx(None, code, word, long) }
+}
+
+fn repaint() {
+    unsafe extern "system" fn draw(window: HWND, _: LPARAM) -> BOOL {
+        let mut class = [0; 16];
+        let length = unsafe { GetClassNameW(window, &mut class) } as usize;
+        if String::from_utf16_lossy(&class[..length]) == POPUP {
+            let _ = unsafe { InvalidateRect(Some(window), None, true) };
+        }
+        true.into()
+    }
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(draw), LPARAM(0)) };
 }
 
 fn places(found: &Found) -> Places {
@@ -121,16 +179,17 @@ fn check(text: &str, choice: Choice) -> (CheckMenuItem, Choice) {
     (CheckMenuItem::new(text, true, false, None), choice)
 }
 
-impl<'a> Panel<'a> {
-    fn new(shared: &'a Shared, found: &'a Found) -> Result<Self> {
+impl Panel {
+    fn new(shared: Arc<Shared>, found: Found) -> Result<Self> {
         let icon = Icon::from_resource(STILL, None)?;
         let icon = TrayIconBuilder::new().with_icon(icon).build()?;
         let mut panel = Self {
             shared,
-            found,
             icon,
-            places: places(found),
+            places: places(&found),
+            found,
             status: MenuItem::new("", false, None),
+            ladder: HMENU::default(),
             items: Vec::new(),
             shown: None,
             beat: 0,
@@ -174,7 +233,7 @@ impl<'a> Panel<'a> {
         let quality = Submenu::new(text.quality, true);
         quality.append_items(&entries(&steps))?;
         quality.append_items(&[&PredefinedMenuItem::separator(), &custom])?;
-        let nudges = [1, -1].map(|steps| {
+        let nudges = NUDGES.map(|steps| {
             let label = text.step(steps as f64 * STEP);
             check(&label, Choice::Nudge(steps))
         });
@@ -221,6 +280,7 @@ impl<'a> Panel<'a> {
             &PredefinedMenuItem::separator(),
             &exit.0,
         ])?;
+        self.ladder = HMENU(delay.hpopupmenu() as _);
         self.icon.set_menu(Some(Box::new(menu)));
         self.items = [
             outputs,
@@ -236,6 +296,22 @@ impl<'a> Panel<'a> {
         ]
         .concat();
         Ok(())
+    }
+
+    fn choice(&self, id: &MenuId) -> Option<Choice> {
+        let picked = self.items.iter().find(|(item, _)| item.id() == id);
+        picked.map(|(_, choice)| choice.clone())
+    }
+
+    fn press(&self, point: POINT, down: bool) -> bool {
+        let row = unsafe { MenuItemFromPoint(None, self.ladder, point) } - ABOVE;
+        let Some(&steps) = usize::try_from(row).ok().and_then(|row| NUDGES.get(row)) else {
+            return false;
+        };
+        if down && self.shared.nudgeable(steps) {
+            self.shared.nudge(steps);
+        }
+        true
     }
 
     fn act(&self, choice: &Choice) -> Result<()> {
@@ -283,7 +359,7 @@ impl<'a> Panel<'a> {
     }
 
     fn survey(&mut self) -> Result<()> {
-        let places = places(self.found);
+        let places = places(&self.found);
         if self.places != places {
             self.places = places;
             self.build()?;
@@ -296,7 +372,12 @@ impl<'a> Panel<'a> {
         if self.beat.is_multiple_of(SURVEY) {
             self.survey()?;
         }
+        self.refresh()
+    }
+
+    fn refresh(&mut self) -> Result<()> {
         let text = settings::text();
+        let mut stale = false;
         let on = endpoint::on_cable();
         let status = self.shared.status();
         let receiver = settings::receiver();
@@ -304,7 +385,9 @@ impl<'a> Panel<'a> {
         let output = endpoint::current().unwrap_or_default();
         for (item, choice) in &self.items {
             if let Choice::Nudge(steps) = choice {
-                item.set_enabled(self.shared.nudgeable(*steps));
+                let enabled = self.shared.nudgeable(*steps);
+                stale |= item.is_enabled() != enabled;
+                item.set_enabled(enabled);
             }
             item.set_checked(match choice {
                 Choice::Output(id) => *id == output,
@@ -338,6 +421,7 @@ impl<'a> Panel<'a> {
         };
         let shown = Some((text, icon));
         if self.shown != shown {
+            stale = true;
             self.shown = shown;
             if let Some((text, icon)) = &self.shown {
                 self.status.set_text(text.replace('&', "&&"));
@@ -347,6 +431,9 @@ impl<'a> Panel<'a> {
                 let icon = Icon::from_resource(*icon, None)?;
                 self.icon.set_icon(Some(icon))?;
             }
+        }
+        if stale {
+            repaint();
         }
         Ok(())
     }
