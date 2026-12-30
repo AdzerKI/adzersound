@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 const WINDOW: usize = 7;
 const SETTLED: usize = 3;
 const SURE: usize = 2;
+const TRIES: u32 = 2;
+const PART: f64 = 0.7;
 const STEADY: Duration = Duration::from_secs(600);
 const NEAR: f64 = 0.15;
 const SLACK: f64 = 0.3;
@@ -43,6 +45,7 @@ pub struct Control {
     lowered: bool,
     tried: Option<Instant>,
     moved: Option<Instant>,
+    tries: u32,
     seen: VecDeque<f64>,
 }
 
@@ -70,6 +73,7 @@ impl Control {
             lowered: extra.is_none() && least.is_some(),
             tried: None,
             moved: None,
+            tries: 0,
             seen: VecDeque::new(),
         }
     }
@@ -134,6 +138,8 @@ impl Control {
         }
         if self.stalled() {
             self.seen.drain(..self.seen.len() - SURE);
+        } else if self.moved.is_some_and(|moved| now - moved > SAME) {
+            self.tries = 0;
         }
         let lag = self.median();
         let least = self.uncut.take_if(|_| now - begun > self.early);
@@ -171,6 +177,10 @@ impl Control {
         if excess.abs() > reach {
             self.moved = Some(now);
             self.seen.clear();
+            if self.early.is_zero() && excess > PART {
+                self.uncut = self.least;
+                return Step::Shift(excess / (excess / PART).ceil());
+            }
             return Step::Shift(excess);
         }
         if self.uncut.is_none() && std::mem::take(&mut self.lowered) {
@@ -180,7 +190,8 @@ impl Control {
     }
 
     fn stalled(&self) -> bool {
-        let goal = self.goal.filter(|_| self.uncut.is_none());
+        let fast = self.early.is_zero() && self.uncut.is_none();
+        let goal = self.goal.filter(|_| fast);
         let mut last = self.seen.iter().rev().take(SURE);
         goal.is_some_and(|goal| last.all(|&lag| !usual(lag, goal)))
     }
@@ -200,9 +211,15 @@ impl Control {
         }
         let recent = |past: Option<Instant>| past.is_some_and(|past| now - past < SAME);
         let cut = self.early.is_zero() && recent(self.moved) && self.moved > self.broken;
-        if !cut && recent(self.broken) {
+        if cut {
+            self.tries += 1;
+            if self.tries < TRIES {
+                return goal;
+            }
+        } else if recent(self.broken) {
             return goal;
         }
+        self.tries = 0;
         let last = self.broken.replace(now).max(self.tried);
         if !cut && last.is_none_or(|last| now - last > STEADY) {
             return goal;
@@ -336,31 +353,37 @@ mod tests {
             control: Control::new(None, Some(1.4), Duration::ZERO, None, RISE, None),
             now: Instant::now(),
         };
-        assert_eq!(stream.shift(2.3, BEAT * 2), None);
-        assert_eq!(stream.shift(2.3, BEAT), Some(0.9));
-        assert_eq!(stream.control.learned(), Some(Lesson::Start(2.3)));
+        assert_eq!(stream.shift(2.4, BEAT * 2), None);
+        assert_eq!(stream.shift(2.4, BEAT), Some(0.5));
+        assert_eq!(stream.control.learned(), Some(Lesson::Start(2.4)));
+        assert_eq!(stream.shift(1.9, BEAT * 3), Some(0.5));
         assert_eq!(stream.shift(1.4, BEAT * 3), None);
         assert_eq!(stream.shift(2.4, BEAT * 2), None);
-        assert_eq!(stream.shift(2.4, BEAT), Some(0.8));
+        assert_eq!(stream.shift(2.4, BEAT), Some(0.5));
     }
 
     #[test]
-    fn every_break_right_after_cut_or_step_down_adds_to_known_reserve() {
+    fn break_right_after_cut_or_step_down_adds_to_known_reserve_only_when_repeated() {
         let mut stream = Stream {
-            control: Control::new(None, Some(1.4), Duration::ZERO, Some(RISE), RISE, None),
+            control: Control::new(None, Some(1.4), Duration::ZERO, Some(0.0), RISE, None),
             now: Instant::now(),
         };
-        let goal = |stream: &Stream| (stream.control.goal().unwrap() * 10.0).round() / 10.0;
-        for (lag, cut, held) in [(2.7, 1.1, 1.6), (2.6, 0.8, 1.8), (2.8, 0.8, 2.0)] {
-            assert_eq!(stream.shift(lag, BEAT * 3), Some(cut));
-            assert_eq!(goal(&stream), held);
-            assert_eq!(stream.shift(held, BEAT * 3), None);
+        let cut = |stream: &mut Stream, mut lag: f64| {
+            while let Some(part) = stream.shift(lag, BEAT * 3) {
+                assert!(part <= PART);
+                lag -= part;
+            }
+            (lag * 10.0).round() / 10.0
+        };
+        for (lag, held) in [(2.7, 1.4), (2.4, 1.4), (2.4, 1.6)] {
+            assert_eq!(cut(&mut stream, lag), held);
         }
-        assert_eq!(stream.shift(2.0, SAME * 2), None);
+        assert_eq!(stream.shift(1.6, SAME * 2), None);
         stream.control.nudge(-1, stream.now);
-        assert_eq!(stream.shift(1.9, BEAT * 3), None);
-        assert_eq!(stream.shift(2.9, BEAT * 3), Some(0.8));
-        assert_eq!(goal(&stream), 2.1);
+        assert_eq!(stream.shift(1.5, BEAT * 3), None);
+        for held in [1.5, 1.7] {
+            assert_eq!(cut(&mut stream, 2.5), held);
+        }
     }
 
     #[test]
