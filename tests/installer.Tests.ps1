@@ -110,9 +110,12 @@ Describe 'a computer without VB-CABLE' {
         [double]$Matches[1] | Should -BeGreaterThan -40 -Because $report
     }
 
-    It 'keeps the settings on update' {
+    It 'closes itself and keeps the settings on update' {
         Set-Receiver
+        $running = Get-Process AdzerSound
+        $running.Handle | Should -Not -BeNullOrEmpty
         Invoke-Setup $setup '/S' | Should -Be 0
+        $running.ExitCode | Should -Be 0
         Wait-Until { (Get-Cable) -contains 'Living room: on' }
         Get-ItemPropertyValue $settings ReceiverName | Should -Be 'Living room'
     }

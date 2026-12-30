@@ -3,7 +3,7 @@ use crate::engine::{Shared, Status};
 use crate::format::{DEPTHS, Format, RATES, STEPS};
 use crate::palette::COLOURS;
 use crate::text::LANGUAGES;
-use crate::{Result, endpoint, prompt, route, settings};
+use crate::{Result, endpoint, prompt, route, settings, window};
 use std::thread::spawn;
 use tray_icon::menu::{
     CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
@@ -57,6 +57,7 @@ struct Panel<'a> {
 }
 
 pub fn run(shared: &Shared, found: &Found) -> Result<()> {
+    window::open(shared)?;
     let mut panel = Panel::new(shared, found)?;
     unsafe { SetTimer(None, 0, REFRESH, None) };
     let mut message = MSG::default();

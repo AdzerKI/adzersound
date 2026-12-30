@@ -103,6 +103,9 @@ pub fn run(shared: &Shared, found: &Found) -> Result<()> {
 }
 
 fn step(shared: &Shared, found: &Found) -> Status {
+    if shared.leaving.load(Ordering::Relaxed) {
+        return Status::Quiet;
+    }
     let Some(receiver) = settings::receiver() else {
         return Status::Unset;
     };

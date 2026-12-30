@@ -17,6 +17,8 @@ SetCompressor /SOLID lzma
 !define MENU "$SMPROGRAMS\${NAME}.lnk"
 !define DESKTOP "$DESKTOP\${NAME}.lnk"
 !define FIREWALL "$SYSDIR\netsh.exe advfirewall firewall"
+!define SYNCHRONIZE 0x100000
+!define PATIENCE 5000
 
 Name ${NAME}
 OutFile "${OUTPUT}"
@@ -70,9 +72,20 @@ LangString failed ${LANG_RUSSIAN} "Не удалось настроить зву
 
 Var updated
 
-!macro free
+!macro quit
+  FindWindow $0 ${NAME}
+  ${If} $0 <> 0
+    System::Call 'user32::GetWindowThreadProcessId(p r0, *i .r1)'
+    System::Call 'kernel32::OpenProcess(i ${SYNCHRONIZE}, i 0, i r1) p .r1'
+    SendMessage $0 ${WM_CLOSE} 0 0 /TIMEOUT=${PATIENCE}
+    System::Call 'kernel32::WaitForSingleObject(p r1, i ${PATIENCE})'
+    System::Call 'kernel32::CloseHandle(p r1)'
+  ${EndIf}
   nsExec::Exec '"$SYSDIR\taskkill.exe" /f /im ${NAME}.exe'
   Pop $0
+!macroend
+
+!macro free
   StrCpy $1 0
   ${Do}
     ClearErrors
@@ -113,6 +126,7 @@ Section
   ${If} ${FileExists} "${EXE}"
     StrCpy $updated 1
   ${EndIf}
+  !insertmacro quit
   !insertmacro free
   SetOutPath $INSTDIR
   File "/oname=${NAME}.exe" "${PROGRAM}"
@@ -163,8 +177,7 @@ Function shortcut
 FunctionEnd
 
 Section Uninstall
-  nsExec::Exec '"$SYSDIR\taskkill.exe" /f /im ${NAME}.exe'
-  Pop $0
+  !insertmacro quit
   DetailPrint $(sound)
   nsExec::ExecToStack '"${EXE}" remove'
   Pop $0

@@ -29,5 +29,7 @@ pub mod tray;
 pub mod upnp;
 #[cfg(windows)]
 pub mod urgent;
+#[cfg(windows)]
+pub mod window;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
