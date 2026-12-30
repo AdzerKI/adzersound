@@ -1,7 +1,8 @@
 use crate::discovery::Found;
 use crate::endpoint::{self, Knob};
 use crate::format::SOURCE;
-use crate::lag::{Control, Step};
+use crate::lag::{Control, Lesson, Step, usual};
+use crate::settings::Measures;
 use crate::stream::{self, PATH};
 use crate::tape::{LOST, Tape};
 use crate::upnp::Renderer;
@@ -29,7 +30,6 @@ pub enum Status {
     Busy,
     Refused,
     Joining,
-    Tuning,
     Playing(Option<f64>),
 }
 
@@ -37,12 +37,18 @@ pub enum Status {
 pub struct Shared {
     status: Mutex<Status>,
     claim: Mutex<Option<String>>,
+    broken: Mutex<Option<Instant>>,
     chosen: AtomicBool,
+    anew: AtomicBool,
 }
 
 impl Shared {
     pub fn choose(&self) {
         self.chosen.store(true, Ordering::Relaxed);
+    }
+
+    pub fn retune(&self) {
+        self.anew.store(true, Ordering::Relaxed);
     }
 
     pub fn status(&self) -> Status {
@@ -92,6 +98,7 @@ fn step(shared: &Shared, found: &Found) -> Status {
         return Status::Missing;
     };
     if !claimed {
+        shared.anew.store(false, Ordering::Relaxed);
         let directed = directed();
         if !directed && (shared.chosen.load(Ordering::Relaxed) || !settings::connect()) {
             return Status::Quiet;
@@ -135,19 +142,38 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
     let (played, recorded) = (renderer.clone(), tape.clone());
     spawn(move || guard(&played, &recorded));
     shared.show(Status::Joining);
+    let anew = shared.anew.swap(false, Ordering::Relaxed);
+    if anew {
+        *shared.broken.lock().unwrap() = None;
+    }
     let title = settings::title();
     renderer.play(&uri, mime, &title)?;
-    let mut target = settings::lag();
-    let measured = settings::measured(&renderer.id);
-    let held = renderer.adapter.reserve(tape.format, &measured);
-    let mut control = Control::new(target.map(seconds), held.map(seconds));
+    let known = |measures: &Measures| {
+        let measured = measures.all(&renderer.id);
+        renderer
+            .adapter
+            .reserve(tape.format, &measured)
+            .map(seconds)
+    };
+    let start = known(&settings::START);
+    let extra = known(&settings::EXTRA).unwrap_or_default();
+    let mut control = Control::new(extra, *shared.broken.lock().unwrap());
+    let mut trusted = anew;
     let (mut second, mut heard, mut asked) = (None, Instant::now(), Instant::now());
-    let keep = |held: f64| settings::set_held(&renderer.id, tape.format, (held * 1000.0) as u32);
+    let keep = |control: &mut Control| {
+        *shared.broken.lock().unwrap() = control.broken();
+        match control.learned() {
+            Some(Lesson::Start(lag)) if anew || start.is_none_or(|start| lag < start) => {
+                settings::START.keep(&renderer.id, tape.format, lag)
+            }
+            Some(Lesson::Extra(extra)) => settings::EXTRA.keep(&renderer.id, tape.format, extra),
+            _ => Ok(()),
+        }
+    };
     while !tape.closed() && !tape.lost() {
         if tape.deaf() {
-            if let Some(held) = control.fail() {
-                keep(held)?;
-            }
+            control.fail(Instant::now());
+            keep(&mut control)?;
             shared.claim(&renderer.id);
             return Ok(());
         }
@@ -156,7 +182,8 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
             if !chosen || !directed() {
                 return renderer.stop();
             }
-            if settings::format() != tape.format || settings::title() != title {
+            let changed = settings::format() != tape.format || settings::title() != title;
+            if changed || shared.anew.load(Ordering::Relaxed) {
                 shared.claim(&renderer.id);
                 return Ok(());
             }
@@ -174,24 +201,20 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
             && second.replace(at).is_some_and(|last| last < at)
         {
             if before.elapsed() < SHARP {
-                if target != settings::lag() {
-                    target = settings::lag();
-                    control.choose(target.map(seconds));
-                }
                 let lag = tape.head() - at as f64;
-                match control.observe(lag) {
+                trusted |= start.is_some_and(|start| usual(lag, start));
+                if !trusted {
+                    shared.retune();
+                    shared.claim(&renderer.id);
+                    return Ok(());
+                }
+                match control.observe(lag, heard) {
                     Step::Hold => {}
                     Step::Ratio(ratio) => tape.steer(ratio),
                     Step::Shift(excess) => tape.shift(excess),
                 }
-                if let Some(held) = control.learned() {
-                    keep(held)?;
-                }
-                shared.show(if control.tuning() {
-                    Status::Tuning
-                } else {
-                    Status::Playing(Some(lag))
-                });
+                keep(&mut control)?;
+                shared.show(Status::Playing(Some(lag)));
             } else if shared.status() == Status::Joining {
                 shared.show(Status::Playing(None));
             }

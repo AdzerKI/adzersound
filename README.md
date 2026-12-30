@@ -10,7 +10,7 @@ The program is an icon next to the Windows clock. Its menu has everything:
 
 - the outputs of the computer and the receivers found on the network;
 - the quality, from 8 bit 44.1 kHz to 24 bit 192 kHz;
-- the delay: the program finds it itself, or you can choose your own;
+- "Find again" for the delay, in case it has become too long;
 - the name the receiver shows on its display;
 - the color of the icon while the sound plays on the receiver, otherwise it is gray;
 - whether to connect to the receiver on start;
@@ -28,12 +28,14 @@ So far the program has been tested with one receiver, a Denon AVR-X1800H. If you
 
 ## Getting started
 
-There is no release yet, so [build the installer](#building) first.
-
-1. Run `AdzerSound-Setup.exe`. If the computer doesn't have VB-CABLE, it will be installed too.
+1. Download [`AdzerSound-Setup.exe`](https://github.com/AdzerKI/adzersound/releases/latest/download/AdzerSound-Setup.exe) and run it. If the computer doesn't have VB-CABLE, it will be installed too.
 2. Click the sound wave icon next to the clock and choose the receiver.
 
+The installer has no digital signature, so Windows may stop it. Click "More info", then "Run anyway".
+
 To bring the sound back to the computer, choose its speakers in the same menu.
+
+To update the program, run the new installer: your settings stay. To remove it, open the list of installed apps in Windows Settings. If the installer added VB-CABLE, it will be removed too.
 
 ## How it works
 
@@ -41,7 +43,9 @@ Windows plays into VB-CABLE, and the program records what comes there. It then s
 
 About once a second the program asks the receiver how much it has played. The difference between that and what was sent is the delay. The program keeps it steady by changing the speed by no more than 0.02%.
 
-A receiver may stop if there is too little sound in reserve. The program notices this, raises the reserve and remembers it for this receiver and this quality.
+A receiver gathers a small reserve of sound before it starts to play, and the program remembers this reserve. Right after power-on it can be several times larger than usual. The program then starts the stream once more, and the delay is back to normal.
+
+If the sound breaks twice within 10 minutes, the reserve is too small. The program raises it and remembers it for this receiver and this quality.
 
 ## Adding a receiver
 

@@ -95,8 +95,12 @@ fn cables() -> Result<Vec<IMMDevice>> {
     Ok(every.into_iter().filter(named).collect())
 }
 
+pub fn count() -> Result<usize> {
+    Ok(cables()?.len())
+}
+
 pub fn installed() -> Result<bool> {
-    Ok(!cables()?.is_empty())
+    Ok(count()? > 0)
 }
 
 pub fn arrange(spare: bool) -> Result<()> {

@@ -11,6 +11,7 @@ const ENTRY: &str =
 const REMOVER: &str = "UninstallString";
 const LIMIT: Duration = Duration::from_secs(60);
 const PAUSE: Duration = Duration::from_millis(500);
+const CALM: Duration = Duration::from_secs(4);
 
 pub fn install(package: &Path) -> Result<()> {
     if !endpoint::installed()? {
@@ -39,11 +40,16 @@ pub fn remove() -> Result<()> {
 fn drive(program: &Path, mode: &str, wanted: bool) -> Result<()> {
     let status = Command::new(program).args([mode, "-h"]).status()?;
     let limit = Instant::now() + LIMIT;
-    while endpoint::installed()? != wanted {
+    let (mut known, mut since) = (0, Instant::now());
+    while (known > 0) != wanted || since.elapsed() < CALM {
         if Instant::now() > limit {
             return Err(format!("VB-CABLE setup {mode} changed nothing, {status}").into());
         }
         sleep(PAUSE);
+        let count = endpoint::count()?;
+        if count != known {
+            (known, since) = (count, Instant::now());
+        }
     }
     Ok(())
 }

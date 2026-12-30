@@ -49,7 +49,7 @@ BeforeAll {
 
     function Get-Trace {
         $places | Where-Object { Test-Path $_ }
-        (Get-Item $autostart -ErrorAction Ignore).Property -eq 'AdzerSound'
+        'AdzerSound' -in (Get-Item $autostart -ErrorAction Ignore).Property
         (Get-NetFirewallRule -DisplayName AdzerSound -ErrorAction Ignore).DisplayName
         (Get-Process AdzerSound -ErrorAction Ignore).Name
         Get-Cable

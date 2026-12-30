@@ -14,8 +14,7 @@ pub static LANGUAGES: [Text; 2] = [
         quality: "Quality",
         own_quality: "Custom",
         delay: "Delay",
-        auto: "Auto",
-        own_delay: "Custom",
+        retune: "Find again",
         title: "Name",
         own_title: "Custom…",
         colour: "Color",
@@ -30,13 +29,12 @@ pub static LANGUAGES: [Text; 2] = [
         place: "Its icon is next to the Windows clock, possibly behind the arrow.",
         save: "Save",
         cancel: "Cancel",
-        local: "Sound plays on this computer",
+        local: "Sound on this computer",
         choose: "Choose a receiver",
-        joining: "{name}: connecting",
-        tuning: "{name}: finding the delay",
-        missing: "{name} is not on the network",
-        busy: "{name} is off or busy — choose it again",
-        refused: "{name} did not accept the sound",
+        joining: "{name} is connecting",
+        missing: "{name} is offline",
+        busy: "{name} is disconnected",
+        refused: "{name} rejected the sound",
     },
     Text {
         code: "ru",
@@ -56,8 +54,7 @@ pub static LANGUAGES: [Text; 2] = [
         quality: "Качество",
         own_quality: "Своё",
         delay: "Задержка",
-        auto: "Авто",
-        own_delay: "Своя",
+        retune: "Подобрать заново",
         title: "Имя",
         own_title: "Своё…",
         colour: "Цвет",
@@ -80,12 +77,11 @@ pub static LANGUAGES: [Text; 2] = [
         place: "Её значок — у часов Windows, возможно, за стрелкой.",
         save: "Сохранить",
         cancel: "Отмена",
-        local: "Звук идёт на этот компьютер",
+        local: "Звук на компьютере",
         choose: "Выберите ресивер",
-        joining: "{name}: подключается",
-        tuning: "{name}: подбор задержки",
-        missing: "{name} не найден в сети",
-        busy: "{name} выключен или занят — выберите его ещё раз",
+        joining: "{name} подключается",
+        missing: "{name} не в сети",
+        busy: "{name} отключён",
         refused: "{name} не принял звук",
     },
 ];
@@ -102,8 +98,7 @@ pub struct Text {
     pub quality: &'static str,
     pub own_quality: &'static str,
     pub delay: &'static str,
-    pub auto: &'static str,
-    pub own_delay: &'static str,
+    pub retune: &'static str,
     pub title: &'static str,
     pub own_title: &'static str,
     pub colour: &'static str,
@@ -121,7 +116,6 @@ pub struct Text {
     pub local: &'static str,
     pub choose: &'static str,
     pub joining: &'static str,
-    pub tuning: &'static str,
     pub missing: &'static str,
     pub busy: &'static str,
     pub refused: &'static str,
@@ -137,7 +131,7 @@ impl Text {
         format!("{} {}", self.number(&number), self.kilohertz)
     }
 
-    pub fn seconds(&self, value: f64) -> String {
+    fn seconds(&self, value: f64) -> String {
         format!("{} {}", self.number(&format!("{value:.1}")), self.second)
     }
 

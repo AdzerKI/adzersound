@@ -27,7 +27,7 @@ enum Choice {
     Quality(Format),
     Rate(u32),
     Bits(u16),
-    Lag(Option<u32>),
+    Retune,
     Title(String),
     OwnTitle,
     Colour(usize),
@@ -144,16 +144,9 @@ impl<'a> Panel<'a> {
         let receivers: Vec<_> = receivers
             .map(|(id, name)| check(name, Choice::Receiver(id.clone())))
             .collect();
-        let lag = |lag| check(&text.seconds(lag as f64 / 1000.0), Choice::Lag(Some(lag)));
-        let auto = check(text.auto, Choice::Lag(None));
-        let own: Vec<_> = settings::own_lags().map(lag).collect();
         let autostart = check(text.autostart, Choice::Autostart);
         let connect = check(text.connect, Choice::Connect);
         let exit = check(text.exit, Choice::Exit);
-        let chosen = Submenu::new(text.own_delay, true);
-        chosen.append_items(&entries(&own))?;
-        let delay = Submenu::new(text.delay, true);
-        delay.append_items(&[&auto.0, &chosen])?;
         let steps = text.steps.into_iter().zip(STEPS);
         let steps: Vec<_> = steps
             .map(|(name, step)| {
@@ -176,6 +169,9 @@ impl<'a> Panel<'a> {
         let quality = Submenu::new(text.quality, true);
         quality.append_items(&entries(&steps))?;
         quality.append_items(&[&PredefinedMenuItem::separator(), &custom])?;
+        let retune = check(text.retune, Choice::Retune);
+        let delay = Submenu::new(text.delay, true);
+        delay.append(&retune.0)?;
         let titles = self.places.titles.iter();
         let titles: Vec<_> = titles
             .map(|title| check(title, Choice::Title(title.clone())))
@@ -220,11 +216,10 @@ impl<'a> Panel<'a> {
             steps,
             rates,
             depths,
-            own,
             titles,
             colours,
             languages,
-            vec![auto, own_title, autostart, connect, exit],
+            vec![retune, own_title, autostart, connect, exit],
         ]
         .concat();
         Ok(())
@@ -247,7 +242,12 @@ impl<'a> Panel<'a> {
             Choice::Quality(format) => settings::set_format(*format),
             Choice::Rate(rate) => settings::set_format(Format::new(*rate, settings::format().bits)),
             Choice::Bits(bits) => settings::set_format(Format::new(settings::format().rate, *bits)),
-            Choice::Lag(lag) => settings::set_lag(*lag),
+            Choice::Retune => {
+                let receiver = settings::receiver().ok_or("no receiver")?;
+                settings::forget_delay(&receiver.id)?;
+                self.shared.retune();
+                Ok(())
+            }
             Choice::Title(title) => settings::set_title(title),
             Choice::OwnTitle => {
                 spawn(|| {
@@ -292,16 +292,15 @@ impl<'a> Panel<'a> {
                 Choice::Quality(step) => *step == format,
                 Choice::Rate(rate) => *rate == format.rate,
                 Choice::Bits(bits) => *bits == format.bits,
-                Choice::Lag(lag) => *lag == settings::lag(),
                 Choice::Title(title) => *title == settings::title(),
                 Choice::Colour(colour) => *colour == settings::colour(),
                 Choice::Language(code) => *code == text.code,
                 Choice::Autostart => settings::autostart(),
                 Choice::Connect => settings::connect(),
-                Choice::OwnTitle | Choice::Exit => false,
+                Choice::Retune | Choice::OwnTitle | Choice::Exit => false,
             });
         }
-        let icon = if matches!(status, Status::Playing(_) | Status::Tuning) {
+        let icon = if matches!(status, Status::Playing(_)) {
             2 * settings::colour() as u16 + settings::light() as u16 + 1
         } else {
             STILL
@@ -309,7 +308,6 @@ impl<'a> Panel<'a> {
         let name = receiver.map(|receiver| receiver.name).unwrap_or_default();
         let text = match status {
             Status::Joining => text.joining.replace(NAME, &name),
-            Status::Tuning => text.tuning.replace(NAME, &name),
             Status::Playing(lag) => format!("{name}: {}", text.sound(format, lag)),
             _ if !on => text.local.to_owned(),
             Status::Quiet => text.joining.replace(NAME, &name),

@@ -3,11 +3,11 @@ use crate::format::{DEPTHS, Format, RATES, STEPS};
 use crate::palette::COLOURS;
 use crate::text::{LANGUAGES, Text};
 use crate::upnp::Renderer;
-use std::ops::RangeInclusive;
 use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 
 const HOME: &str = "Software\\AdzerSound";
-const HELD: &str = "Software\\AdzerSound\\Held";
+pub const START: Measures = Measures("Software\\AdzerSound\\Start");
+pub const EXTRA: Measures = Measures("Software\\AdzerSound\\Extra");
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const THEME: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 const LIGHT: &str = "SystemUsesLightTheme";
@@ -17,15 +17,12 @@ const TITLE: &str = "Title";
 const COLOUR: &str = "Color";
 const LANGUAGE: &str = "Language";
 const CONNECT: &str = "Connect";
-const LAG: &str = "Lag";
 const RATE: &str = "Rate";
 const BITS: &str = "Bits";
 const OUTPUT: &str = "Output";
 const RECEIVER: &str = "Receiver";
 const RECEIVER_NAME: &str = "ReceiverName";
 const LOCATION: &str = "ReceiverLocation";
-const LAG_STEP: u32 = 100;
-const LAG_STEPS: RangeInclusive<u32> = 1..=20;
 
 pub struct Receiver {
     pub id: String,
@@ -109,35 +106,39 @@ pub fn light() -> bool {
         .is_ok_and(|light| light != 0)
 }
 
-pub fn lag() -> Option<u32> {
-    let chosen = CURRENT_USER.open(HOME).and_then(|home| home.get_u32(LAG));
-    chosen.ok().filter(|lag| *lag > 0)
+pub struct Measures(&'static str);
+
+impl Measures {
+    pub fn all(&self, receiver: &str) -> Vec<(Format, u32)> {
+        let Ok(known) = CURRENT_USER.open(self.0) else {
+            return Vec::new();
+        };
+        RATES
+            .into_iter()
+            .flat_map(|rate| DEPTHS.map(|bits| Format::new(rate, bits)))
+            .filter_map(|format| Some((format, known.get_u32(pair(receiver, format)).ok()?)))
+            .collect()
+    }
+
+    pub fn keep(&self, receiver: &str, format: Format, seconds: f64) -> Result<()> {
+        let milliseconds = (seconds * 1000.0).round() as u32;
+        Ok(CURRENT_USER
+            .create(self.0)?
+            .set_u32(pair(receiver, format), milliseconds)?)
+    }
+
+    fn forget(&self, receiver: &str) -> Result<()> {
+        let known = CURRENT_USER.create(self.0)?;
+        for (format, _) in self.all(receiver) {
+            known.remove_value(pair(receiver, format))?;
+        }
+        Ok(())
+    }
 }
 
-pub fn own_lags() -> impl Iterator<Item = u32> {
-    LAG_STEPS.map(|step| step * LAG_STEP)
-}
-
-pub fn set_lag(milliseconds: Option<u32>) -> Result<()> {
-    let milliseconds = milliseconds.unwrap_or(0);
-    Ok(CURRENT_USER.create(HOME)?.set_u32(LAG, milliseconds)?)
-}
-
-pub fn measured(receiver: &str) -> Vec<(Format, u32)> {
-    let Ok(held) = CURRENT_USER.open(HELD) else {
-        return Vec::new();
-    };
-    RATES
-        .into_iter()
-        .flat_map(|rate| DEPTHS.map(|bits| Format::new(rate, bits)))
-        .filter_map(|format| Some((format, held.get_u32(pair(receiver, format)).ok()?)))
-        .collect()
-}
-
-pub fn set_held(receiver: &str, format: Format, milliseconds: u32) -> Result<()> {
-    Ok(CURRENT_USER
-        .create(HELD)?
-        .set_u32(pair(receiver, format), milliseconds)?)
+pub fn forget_delay(receiver: &str) -> Result<()> {
+    START.forget(receiver)?;
+    EXTRA.forget(receiver)
 }
 
 fn pair(receiver: &str, format: Format) -> String {
