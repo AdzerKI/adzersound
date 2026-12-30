@@ -4,7 +4,7 @@
 
 English | [Русский](README.ru.md)
 
-All the sound of Windows on a network receiver.
+Plays all the sound of Windows on a network receiver in Hi-Res quality, over cable or Wi-Fi.
 
 ![AdzerSound menu](assets/menu.png)
 

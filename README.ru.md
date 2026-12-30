@@ -4,7 +4,7 @@
 
 [English](README.md) | Русский
 
-Весь звук Windows — на сетевом ресивере.
+Программа выводит весь звук Windows на сетевой ресивер в качестве Hi-Res — по кабелю и Wi-Fi.
 
 ![Меню AdzerSound](assets/menu.png)
 
