@@ -106,7 +106,8 @@ impl Control {
     }
 
     pub fn settled(&self, now: Instant) -> bool {
-        let still = self.moved.is_some_and(|moved| now - moved > CALM);
+        let moved = self.moved.or(self.begun);
+        let still = moved.is_some_and(|moved| now - moved > CALM);
         let mut last = self.goal.iter().zip(self.seen.back());
         self.uncut.is_none() && still && last.any(|(goal, lag)| usual(*lag, *goal))
     }
@@ -139,9 +140,11 @@ impl Control {
         let lag = self.median();
         let least = self.uncut.take_if(|_| now - begun > self.early);
         let (goal, reach) = match (self.goal, least) {
-            (goal, Some(least)) => {
+            (goal, Some(mut least)) => {
                 if goal.is_none() {
                     self.lesson = Some(Lesson::Start(lag));
+                    least = least.min(lag);
+                    self.least = Some(least);
                 }
                 (least + self.extra, NEAR)
             }
@@ -166,7 +169,6 @@ impl Control {
             }
         };
         self.goal = Some(goal);
-        self.moved.get_or_insert(now);
         let excess = lag - goal;
         if excess.abs() > reach {
             self.moved = Some(now);
@@ -192,11 +194,13 @@ impl Control {
         if self.begun.is_none_or(|begun| now - begun < self.early) {
             return goal;
         }
-        if self.broken.is_some_and(|last| now - last < SAME) {
+        let recent = |past: Option<Instant>| past.is_some_and(|past| now - past < SAME);
+        let cut = self.early.is_zero() && recent(self.moved) && self.moved > self.broken;
+        if !cut && recent(self.broken) {
             return goal;
         }
         let last = self.broken.replace(now).max(self.tried);
-        if last.is_none_or(|last| now - last > STEADY) {
+        if !cut && last.is_none_or(|last| now - last > STEADY) {
             return goal;
         }
         self.extra += self.rise;
@@ -313,6 +317,16 @@ mod tests {
     }
 
     #[test]
+    fn reserve_below_least_is_not_raised_to_it() {
+        let mut stream = Stream {
+            control: Control::new(None, Some(1.4), Duration::ZERO, None, RISE, None),
+            now: Instant::now(),
+        };
+        assert_eq!(stream.shift(0.8, STEADY), None);
+        assert_eq!(stream.control.goal(), Some(0.8));
+    }
+
+    #[test]
     fn reserve_cut_at_once_settles_only_after_receiver_holds_it() {
         let mut stream = Stream {
             control: Control::new(None, Some(1.4), Duration::ZERO, None, RISE, None),
@@ -331,6 +345,19 @@ mod tests {
         assert!(!settled(&stream));
         assert_eq!(stream.shift(1.6, BEAT * 2), None);
         assert!(settled(&stream));
+    }
+
+    #[test]
+    fn every_break_right_after_cut_adds_to_known_reserve() {
+        let mut stream = Stream {
+            control: Control::new(None, Some(1.4), Duration::ZERO, Some(RISE), RISE, None),
+            now: Instant::now(),
+        };
+        for (lag, cut, goal) in [(2.7, 1.1, 1.6), (2.6, 0.8, 1.8), (2.8, 0.8, 2.0)] {
+            assert_eq!(stream.shift(lag, BEAT * 6), Some(cut));
+            assert!((stream.control.goal().unwrap() - goal).abs() < 1e-9);
+            assert_eq!(stream.shift(goal, BEAT * 3), None);
+        }
     }
 
     #[test]

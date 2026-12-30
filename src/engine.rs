@@ -309,7 +309,7 @@ fn follow(
             if before.elapsed() < SHARP {
                 let lag = tape.head() - at as f64;
                 tape.trail(lag);
-                trusted |= start.is_some_and(|start| usual(lag - ahead, start));
+                trusted |= start.map_or(early.is_none(), |start| usual(lag - ahead, start));
                 if !trusted {
                     shared.retune();
                     return again();

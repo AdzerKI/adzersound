@@ -6,7 +6,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 const ADAPTERS: [&dyn Adapter; 1] = [&denon::Denon];
-const LEAST: f64 = 1.4;
+const LEAST: f64 = 1.6;
 const RISE: f64 = 0.3;
 
 pub trait Adapter: Send + Sync {
