@@ -8,6 +8,8 @@ A Windows app that streams Hi-Res sound to AV receivers and other UPnP (DLNA) eq
 
 ![AdzerSound menu](assets/menu.png)
 
+## Features
+
 - up to 24 bit 192 kHz, no lossy compression
 - minimal delay
 - receiver volume on the Windows volume keys
