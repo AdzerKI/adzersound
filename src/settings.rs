@@ -3,6 +3,7 @@ use crate::format::{DEPTHS, Format, RATES, STEPS};
 use crate::palette::COLOURS;
 use crate::text::{LANGUAGES, Text};
 use crate::upnp::Renderer;
+use std::ops::RangeInclusive;
 use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 
 const HOME: &str = "Software\\AdzerSound";
@@ -23,9 +24,8 @@ const OUTPUT: &str = "Output";
 const RECEIVER: &str = "Receiver";
 const RECEIVER_NAME: &str = "ReceiverName";
 const LOCATION: &str = "ReceiverLocation";
-pub const LAGS: [u32; 3] = [200, 500, 1000];
 const LAG_STEP: u32 = 100;
-const LAG_STEPS: u32 = 20;
+const LAG_STEPS: RangeInclusive<u32> = 5..=20;
 
 pub struct Receiver {
     pub id: String,
@@ -115,7 +115,7 @@ pub fn lag() -> Option<u32> {
 }
 
 pub fn own_lags() -> impl Iterator<Item = u32> {
-    (1..=LAG_STEPS).map(|step| step * LAG_STEP)
+    LAG_STEPS.map(|step| step * LAG_STEP)
 }
 
 pub fn set_lag(milliseconds: Option<u32>) -> Result<()> {

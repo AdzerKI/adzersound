@@ -146,8 +146,6 @@ impl<'a> Panel<'a> {
             .collect();
         let lag = |lag| check(&text.seconds(lag as f64 / 1000.0), Choice::Lag(Some(lag)));
         let auto = check(text.auto, Choice::Lag(None));
-        let lags = settings::LAGS.into_iter().map(lag);
-        let lags: Vec<_> = [auto].into_iter().chain(lags).collect();
         let own: Vec<_> = settings::own_lags().map(lag).collect();
         let autostart = check(text.autostart, Choice::Autostart);
         let connect = check(text.connect, Choice::Connect);
@@ -155,8 +153,7 @@ impl<'a> Panel<'a> {
         let chosen = Submenu::new(text.own_delay, true);
         chosen.append_items(&entries(&own))?;
         let delay = Submenu::new(text.delay, true);
-        delay.append_items(&entries(&lags))?;
-        delay.append_items(&[&PredefinedMenuItem::separator(), &chosen])?;
+        delay.append_items(&[&auto.0, &chosen])?;
         let steps = text.steps.into_iter().zip(STEPS);
         let steps: Vec<_> = steps
             .map(|(name, step)| {
@@ -223,12 +220,11 @@ impl<'a> Panel<'a> {
             steps,
             rates,
             depths,
-            lags,
             own,
             titles,
             colours,
             languages,
-            vec![own_title, autostart, connect, exit],
+            vec![auto, own_title, autostart, connect, exit],
         ]
         .concat();
         Ok(())

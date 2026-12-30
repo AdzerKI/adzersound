@@ -29,6 +29,7 @@ pub struct Control {
     fresh: Option<f64>,
     trial: Option<Trial>,
     urgent: bool,
+    heard: usize,
     seen: VecDeque<f64>,
 }
 
@@ -41,6 +42,7 @@ impl Control {
             fresh: None,
             trial: None,
             urgent: false,
+            heard: 0,
             seen: VecDeque::new(),
         }
     }
@@ -58,8 +60,10 @@ impl Control {
 
     pub fn fail(&mut self) -> Option<f64> {
         let goal = self.goal?;
-        let trial = self.trial.take();
-        Some(trial.map_or(goal + RISE, |trial| trial.back))
+        match self.trial.take() {
+            Some(trial) => Some(trial.back),
+            None => (self.heard > TRIAL).then_some(goal + RISE),
+        }
     }
 
     pub fn learned(&mut self) -> Option<f64> {
@@ -67,6 +71,7 @@ impl Control {
     }
 
     pub fn observe(&mut self, lag: f64) -> Step {
+        self.heard += 1;
         self.seen.push_back(lag);
         if self.seen.len() > WINDOW {
             self.seen.pop_front();
@@ -205,8 +210,11 @@ mod tests {
     #[test]
     fn silenced_receiver_gets_reserve_it_played_with() {
         let mut control = Control::new(Some(0.6), Some(0.6));
-        assert_eq!(control.fail(), None);
         settle(&mut control, 0.6);
+        assert_eq!(control.fail(), None);
+        for _ in 0..TRIAL {
+            control.observe(0.6);
+        }
         assert!((control.fail().unwrap() - 0.8).abs() < 1e-9);
         control.choose(Some(0.2));
         shift(control.observe(0.6));
