@@ -7,6 +7,7 @@ pub mod discovery;
 pub mod endpoint;
 #[cfg(windows)]
 pub mod engine;
+pub mod flac;
 pub mod format;
 pub mod hum;
 pub mod lag;

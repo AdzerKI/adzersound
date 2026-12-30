@@ -34,8 +34,8 @@ impl Adapter for Denon {
         Ok(signal(&ask(address, &format!("{CHANNELS} ?"))?))
     }
 
-    fn head(&self, format: Format) -> Head {
-        format.rf64()
+    fn head(&self, format: Format) -> Option<Head> {
+        Some(format.rf64())
     }
 
     fn reserve(&self, format: Format, measured: &[(Format, u32)]) -> Option<u32> {

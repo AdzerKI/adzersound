@@ -1,6 +1,6 @@
 use crate::discovery::Found;
 use crate::engine::{Shared, Status};
-use crate::format::{DEPTHS, Format, RATES, STEPS};
+use crate::format::{Codec, DEPTHS, Format, RATES, STEPS};
 use crate::palette::COLOURS;
 use crate::text::LANGUAGES;
 use crate::{Result, endpoint, parameters, prompt, route, settings, window};
@@ -41,6 +41,7 @@ enum Choice {
     Quality(Format),
     Rate(u32),
     Bits(u16),
+    Codec(Option<Codec>),
     Nudge(i32),
     Retune,
     Title(String),
@@ -238,6 +239,12 @@ impl Panel {
         let quality = Submenu::new(text.quality, true);
         quality.append_items(&entries(&steps))?;
         quality.append_items(&[&PredefinedMenuItem::separator(), &custom])?;
+        let codecs = Codec::ALL.into_iter();
+        let codecs = codecs.map(|codec| check(codec.name(), Choice::Codec(Some(codec))));
+        let auto = check(text.auto, Choice::Codec(None));
+        let codecs: Vec<_> = [auto].into_iter().chain(codecs).collect();
+        let codec = Submenu::new(text.codec, true);
+        codec.append_items(&entries(&codecs))?;
         let nudges = NUDGES.map(|steps| {
             let label = text.step(steps as f64 * self.places.step);
             check(&label, Choice::Nudge(steps))
@@ -276,6 +283,7 @@ impl Panel {
         menu.append_items(&[
             &PredefinedMenuItem::separator(),
             &quality,
+            &codec,
             &delay,
             &naming,
             &colour,
@@ -294,6 +302,7 @@ impl Panel {
             steps,
             rates,
             depths,
+            codecs,
             nudges.to_vec(),
             titles,
             colours,
@@ -336,6 +345,7 @@ impl Panel {
             Choice::Quality(format) => settings::set_format(*format),
             Choice::Rate(rate) => settings::set_format(Format::new(*rate, settings::format().bits)),
             Choice::Bits(bits) => settings::set_format(Format::new(settings::format().rate, *bits)),
+            Choice::Codec(codec) => settings::set_codec(*codec),
             Choice::Nudge(steps) => {
                 self.shared.nudge(*steps);
                 Ok(())
@@ -402,6 +412,7 @@ impl Panel {
                 Choice::Quality(step) => *step == format,
                 Choice::Rate(rate) => *rate == format.rate,
                 Choice::Bits(bits) => *bits == format.bits,
+                Choice::Codec(codec) => *codec == settings::codec(),
                 Choice::Title(title) => *title == settings::title(),
                 Choice::Colour(colour) => *colour == settings::colour(),
                 Choice::Language(code) => *code == text.code,

@@ -1,11 +1,10 @@
 use crate::discovery::Found;
 use crate::endpoint::{self, Knob};
-use crate::format::SOURCE;
+use crate::format::{Codec, Format, SOURCE};
 use crate::lag::{Control, Lesson, Step, usual};
-use crate::stream::{self, PATH};
 use crate::tape::{LOST, Tape};
 use crate::upnp::Renderer;
-use crate::{Result, capture, parameters, route, settings};
+use crate::{Result, capture, parameters, route, settings, stream};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{sleep, spawn};
@@ -174,36 +173,70 @@ fn step(shared: &Shared, found: &Found) -> Status {
         }
     }
     shared.choose();
-    let outcome = play(&renderer, shared, found);
+    let format = settings::format();
+    let codec = settings::codec().unwrap_or_else(|| fitting(&renderer, format));
+    let outcome = play(&renderer, format, codec, shared, found);
     let untouched = directed() && settings::receiver().is_some_and(|it| it.id == receiver.id);
-    let unheard = shared.status() == Status::Joining && untouched && !shared.awaits(&receiver.id);
-    match outcome {
+    let heard = shared.status() != Status::Joining;
+    let unheard = !heard && untouched && !shared.awaits(&receiver.id);
+    let status = match outcome {
         Err(_) if renderer.position().is_err() => Status::Missing,
         Err(_) => Status::Refused,
         Ok(()) if unheard && !renderer.free(None).unwrap_or(true) => Status::Refused,
         Ok(()) => Status::Quiet,
+    };
+    let refused = status == Status::Refused && !heard;
+    if refused || heard {
+        let _ = settings::set_refused(&renderer.link(codec), format, refused);
     }
+    if refused && settings::codec().is_none() {
+        let next = renderer.link(fitting(&renderer, format));
+        if !settings::refused(&next, format) {
+            shared.claim(&receiver.id);
+        }
+    }
+    status
 }
 
-fn play(renderer: &Arc<Renderer>, shared: &Shared, found: &Found) -> Result<()> {
-    let tape = Arc::new(Tape::new(settings::format()));
+fn fitting(renderer: &Renderer, format: Format) -> Codec {
+    let trouble = |codec: &Codec| {
+        let link = renderer.link(*codec);
+        let extra = settings::EXTRA.own(&link, format).unwrap_or(0);
+        (settings::refused(&link, format), extra)
+    };
+    let known = renderer.codecs(format).into_iter();
+    known.min_by_key(trouble).unwrap_or(Codec::Wav)
+}
+
+fn play(
+    renderer: &Arc<Renderer>,
+    format: Format,
+    codec: Codec,
+    shared: &Shared,
+    found: &Found,
+) -> Result<()> {
+    let tape = Arc::new(Tape::new(format));
     endpoint::tune(SOURCE)?;
     capture::start(tape.clone())?;
-    let outcome = follow(renderer, &tape, shared, found);
+    let outcome = follow(renderer, codec, &tape, shared, found);
     tape.close();
     outcome
 }
 
 fn follow(
     renderer: &Arc<Renderer>,
+    codec: Codec,
     tape: &Arc<Tape>,
     shared: &Shared,
     found: &Found,
 ) -> Result<()> {
-    let head = renderer.adapter.head(tape.format);
-    let (mime, end) = (head.mime, head.seconds - LOST.as_secs_f64());
+    let wish = settings::codec();
+    let head = renderer.head(tape.format, codec)?;
+    let (mime, path) = (head.mime, head.path);
+    let link = renderer.link(codec);
+    let end = head.seconds - LOST.as_secs_f64();
     let port = stream::start(tape.clone(), head)?;
-    let uri = format!("http://{}:{port}{PATH}", renderer.local()?);
+    let uri = format!("http://{}:{port}{path}", renderer.local()?);
     let (knob, turned) = (renderer.clone(), tape.clone());
     spawn(move || {
         while !turned.closed() && turn(&knob, &turned).is_err() {
@@ -219,7 +252,6 @@ fn follow(
         *shared.broken.lock().unwrap() = None;
     }
     let title = settings::title();
-    let link = renderer.link();
     let measured = settings::START.all(&link);
     let start = renderer.adapter.reserve(tape.format, &measured);
     let start = start.map(seconds);
@@ -273,8 +305,11 @@ fn follow(
                 shared.claim(&renderer.id);
                 return Ok(());
             }
-            let changed = settings::format() != tape.format || settings::title() != title;
-            if changed || parameters::current() != tuning || shared.anew.load(Ordering::Relaxed) {
+            let changed = settings::format() != tape.format
+                || settings::codec() != wish
+                || settings::title() != title
+                || parameters::current() != tuning;
+            if changed || shared.anew.load(Ordering::Relaxed) {
                 return again();
             }
             shared.claimed(&renderer.id);

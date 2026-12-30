@@ -10,7 +10,7 @@ A Windows app that streams Hi-Res sound to AV receivers and other UPnP (DLNA) eq
 
 ## Features
 
-- up to 24 bit 192 kHz, no lossy compression
+- up to 24 bit 192 kHz, no lossy compression, WAV or FLAC
 - minimal delay
 - receiver volume on the Windows volume keys
 - delay and timing values of your own: "Advanced settings…" in the menu

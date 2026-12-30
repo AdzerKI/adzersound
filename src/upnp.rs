@@ -1,5 +1,6 @@
+use crate::format::{Codec, Format, Head};
 use crate::receivers::{Adapter, adapter};
-use crate::{Result, parameters};
+use crate::{Result, flac, parameters};
 use roxmltree::{Document, Node};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::Arc;
@@ -13,6 +14,8 @@ const AGENT: &str = env!("CARGO_PKG_NAME");
 const RENDERER: &str = "urn:schemas-upnp-org:device:MediaRenderer:";
 const TRANSPORT: &str = "urn:schemas-upnp-org:service:AVTransport:";
 const RENDERING: &str = "urn:schemas-upnp-org:service:RenderingControl:";
+const CONNECTION: &str = "urn:schemas-upnp-org:service:ConnectionManager:";
+const INSTANCE: &str = "<InstanceID>0</InstanceID>";
 const MASTER: &str = "<Channel>Master</Channel>";
 
 pub struct Renderer {
@@ -24,6 +27,7 @@ pub struct Renderer {
     address: SocketAddr,
     transport: Service,
     rendering: Service,
+    connection: Option<Service>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,7 +83,36 @@ impl Renderer {
             address: address(authority(location))?,
             transport: service(TRANSPORT)?,
             rendering: service(RENDERING)?,
+            connection: service(CONNECTION).ok(),
         })
+    }
+
+    pub fn head(&self, format: Format, codec: Codec) -> Result<Head> {
+        let own = || self.adapter.head(format);
+        match codec {
+            Codec::Wav => Ok(own().unwrap_or_else(|| format.riff())),
+            Codec::Flac => flac::head(format, self.flac().unwrap_or(flac::MIMES[0])),
+        }
+    }
+
+    pub fn codecs(&self, format: Format) -> Vec<Codec> {
+        let flac = || self.flac().map(|_| Codec::Flac);
+        let own = self.adapter.head(format).map(|own| own.codec);
+        let known = own.map_or_else(|| [flac(), Some(Codec::Wav)], |own| [Some(own), None]);
+        known.into_iter().flatten().collect()
+    }
+
+    fn flac(&self) -> Option<&'static str> {
+        let known = self.kinds().ok()?;
+        let known = |mime: &&str| known.iter().any(|kind| kind == mime);
+        flac::MIMES.into_iter().find(known)
+    }
+
+    fn kinds(&self) -> Result<Vec<String>> {
+        let connection = self.connection.as_ref().ok_or("no ConnectionManager")?;
+        let sink = value(&connection.ask("GetProtocolInfo", "")?, "Sink")?;
+        let kinds = sink.split(',').filter_map(|it| it.split(':').nth(2));
+        Ok(kinds.map(str::to_owned).collect())
     }
 
     pub fn remembered(&self, memory: &[Receiver]) -> Receiver {
@@ -94,8 +127,12 @@ impl Renderer {
         }
     }
 
-    pub fn link(&self) -> String {
-        format!("{} {}", self.id, self.address.ip())
+    pub fn link(&self, codec: Codec) -> String {
+        let link = format!("{} {}", self.id, self.address.ip());
+        match codec {
+            Codec::Wav => link,
+            Codec::Flac => format!("{link} {}", codec.name()),
+        }
     }
 
     pub fn local(&self) -> Result<IpAddr> {
@@ -184,11 +221,15 @@ pub fn settle(
 
 impl Service {
     fn call(&self, action: &str, arguments: &str) -> Result<String> {
+        self.ask(action, &format!("{INSTANCE}{arguments}"))
+    }
+
+    fn ask(&self, action: &str, arguments: &str) -> Result<String> {
         let kind = &self.kind;
         let body = format!(
             "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
              s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:{action} xmlns:u=\"{kind}\">\
-             <InstanceID>0</InstanceID>{arguments}</u:{action}></s:Body></s:Envelope>"
+             {arguments}</u:{action}></s:Body></s:Envelope>"
         );
         let mut answer = agent()
             .post(&self.url)
@@ -327,6 +368,32 @@ mod tests {
     }
 
     #[test]
+    fn flac_fits_only_equipment_that_names_it_and_goes_by_that_name() {
+        let format = Format::new(96_000, 24);
+        for (sink, codecs, mime) in [
+            (
+                "http-get:*:audio/wav:*,http-get:*:audio/flac:*",
+                &[Codec::Flac, Codec::Wav][..],
+                "audio/flac",
+            ),
+            (
+                "http-get:*:audio/x-flac:DLNA.ORG_OP=01",
+                &[Codec::Flac, Codec::Wav],
+                "audio/x-flac",
+            ),
+            ("http-get:*:audio/wav:*", &[Codec::Wav], "audio/flac"),
+        ] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let location = format!("http://{}/all.xml", listener.local_addr().unwrap());
+            let page = format!("<a><Source/><Sink>{sink}</Sink></a>");
+            spawn(move || answer(listener, page));
+            let renderer = renderer(&location);
+            assert_eq!(renderer.codecs(format), codecs);
+            assert_eq!(renderer.head(format, Codec::Flac).unwrap().mime, mime);
+        }
+    }
+
+    #[test]
     fn receiver_answering_at_two_addresses_stays_at_its_own() {
         let (cable, wireless) = ("http://10.0.0.2/all.xml", "http://10.0.0.3/all.xml");
         for own in [cable, wireless] {
@@ -382,6 +449,7 @@ mod tests {
              <deviceType>{RENDERER}1</deviceType><friendlyName>Зал &amp; кухня</friendlyName><UDN>uuid:sound</UDN><serviceList>\
              <service><serviceType>{TRANSPORT}1</serviceType><controlURL>{folder}move</controlURL></service>\
              <service><serviceType>{RENDERING}2</serviceType><controlURL>{folder}loud</controlURL></service>\
+             <service><serviceType>{CONNECTION}1</serviceType><controlURL>{folder}join</controlURL></service>\
              </serviceList></device></deviceList></device></root>"
         )
     }

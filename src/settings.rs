@@ -1,4 +1,4 @@
-use crate::format::{DEPTHS, Format, RATES, STEPS};
+use crate::format::{Codec, DEPTHS, Format, RATES, STEPS};
 use crate::palette::COLOURS;
 use crate::text::{LANGUAGES, Text};
 use crate::upnp::{Receiver, Renderer};
@@ -10,6 +10,7 @@ const HOME: &str = "Software\\AdzerSound";
 const RECEIVERS: &str = "Software\\AdzerSound\\Receivers";
 pub const START: Measures = Measures("Software\\AdzerSound\\Start");
 pub const EXTRA: Measures = Measures("Software\\AdzerSound\\Extra");
+const REFUSED: Measures = Measures("Software\\AdzerSound\\Refused");
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const THEME: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 const LIGHT: &str = "SystemUsesLightTheme";
@@ -21,6 +22,7 @@ const LANGUAGE: &str = "Language";
 const CONNECT: &str = "Connect";
 const RATE: &str = "Rate";
 const BITS: &str = "Bits";
+const CODEC: &str = "Codec";
 const OUTPUT: &str = "Output";
 const RECEIVER: &str = "Receiver";
 const RECEIVER_NAME: &str = "Name";
@@ -152,9 +154,21 @@ impl Measures {
     }
 }
 
+pub fn refused(link: &str, format: Format) -> bool {
+    REFUSED.own(link, format).is_some_and(|since| since > 0)
+}
+
+pub fn set_refused(link: &str, format: Format, refused: bool) -> Result<()> {
+    if refused == self::refused(link, format) {
+        return Ok(());
+    }
+    REFUSED.keep(link, format, refused as u8 as f64)
+}
+
 pub fn forget_delay(receiver: &str) -> Result<()> {
     START.forget(receiver)?;
-    EXTRA.forget(receiver)
+    EXTRA.forget(receiver)?;
+    REFUSED.forget(receiver)
 }
 
 fn pair(link: &str, format: Format) -> String {
@@ -176,6 +190,16 @@ pub fn set_format(format: Format) -> Result<()> {
     let home = CURRENT_USER.create(HOME)?;
     home.set_u32(RATE, format.rate)?;
     Ok(home.set_u32(BITS, format.bits as u32)?)
+}
+
+pub fn codec() -> Option<Codec> {
+    let chosen = CURRENT_USER.open(HOME).ok()?.get_string(CODEC).ok()?;
+    Codec::ALL.into_iter().find(|codec| codec.name() == chosen)
+}
+
+pub fn set_codec(codec: Option<Codec>) -> Result<()> {
+    let name = codec.map_or("", Codec::name);
+    Ok(CURRENT_USER.create(HOME)?.set_string(CODEC, name)?)
 }
 
 pub fn output() -> Result<String> {

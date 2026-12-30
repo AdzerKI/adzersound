@@ -1,4 +1,5 @@
-use crate::format::{Head, SOURCE};
+use crate::flac::Flac;
+use crate::format::{Codec, Head, SOURCE};
 use crate::hum::Hum;
 use crate::tape::{BLOCK, Frame, LOST, STUCK, Tape};
 use crate::{Result, lag};
@@ -10,7 +11,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-pub const PATH: &str = "/windows.wav";
 const POLL: Duration = Duration::from_millis(20);
 const REACH: f64 = 1.0 + 2.0 * lag::LIMIT;
 
@@ -60,6 +60,10 @@ fn answer(mut stream: TcpStream, tape: &Tape, head: &Head) -> Result<()> {
     let mut resampler = resampler(tape.format.rate)?;
     let mut shaped = vec![0.0; resampler.output_frames_max() * 2];
     let mut hum = Hum::new(tape.format.bits);
+    let mut flac = match head.codec {
+        Codec::Wav => None,
+        Codec::Flac => Some(Flac::new(tape.format)?),
+    };
     while let Some(mut block) = tape.take() {
         if block.frames.is_empty() {
             if gone(&stream)? {
@@ -70,7 +74,12 @@ fn answer(mut stream: TcpStream, tape: &Tape, head: &Head) -> Result<()> {
         hum.fill(&mut block.frames);
         resampler.set_resample_ratio_relative(block.ratio, true)?;
         let count = shape(&mut resampler, &block.frames, &mut shaped)?;
-        stream.write_all(&tape.format.encode(&shaped[..count * 2]))?;
+        let sound = &shaped[..count * 2];
+        let bytes = match &mut flac {
+            Some(flac) => flac.encode(tape.format.whole(sound))?,
+            None => tape.format.encode(sound),
+        };
+        stream.write_all(&bytes)?;
         tape.sent(count);
     }
     Ok(())
@@ -122,7 +131,7 @@ mod tests {
         let (mime, length) = (sent.mime, sent.length.unwrap());
         let port = start(tape.clone(), sent).unwrap();
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-        write!(stream, "GET {PATH} HTTP/1.1\r\nHost: test\r\n\r\n").unwrap();
+        write!(stream, "GET / HTTP/1.1\r\nHost: test\r\n\r\n").unwrap();
         let mut lines = BufReader::new(stream);
         let mut head = String::new();
         while lines.read_line(&mut head).unwrap() > 2 {}
@@ -157,7 +166,7 @@ mod tests {
             stream
                 .set_read_timeout(Some(Duration::from_secs(1)))
                 .unwrap();
-            write!(stream, "GET {PATH} HTTP/1.1\r\nHost: test\r\n\r\n").unwrap();
+            write!(stream, "GET / HTTP/1.1\r\nHost: test\r\n\r\n").unwrap();
             stream.read_exact(&mut [0; 4096]).unwrap();
             let source = tape.clone();
             thread::spawn(move || {

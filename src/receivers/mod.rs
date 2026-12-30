@@ -22,8 +22,8 @@ pub trait Adapter: Send + Sync {
         Ok(true)
     }
 
-    fn head(&self, format: Format) -> Head {
-        format.riff()
+    fn head(&self, _format: Format) -> Option<Head> {
+        None
     }
 
     fn reserve(&self, format: Format, measured: &[(Format, u32)]) -> Option<u32> {

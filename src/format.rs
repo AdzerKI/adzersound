@@ -1,8 +1,9 @@
-const CHANNELS: u16 = 2;
+pub const CHANNELS: u16 = 2;
 const MIME: &str = "audio/wav";
+const PATH: &str = "/windows.wav";
 const HEADER: u64 = 80;
 const RIFF: u32 = 44;
-const SPAN: u64 = 7 * 24 * 3600;
+pub const SPAN: u64 = 7 * 24 * 3600;
 pub const SOURCE: u32 = 48_000;
 pub const RATES: [u32; 4] = [192_000, 96_000, 48_000, 44_100];
 pub const DEPTHS: [u16; 3] = [24, 16, 8];
@@ -20,8 +21,27 @@ pub struct Format {
     pub bits: u16,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Codec {
+    Wav,
+    Flac,
+}
+
+impl Codec {
+    pub const ALL: [Self; 2] = [Self::Wav, Self::Flac];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Wav => "WAV",
+            Self::Flac => "FLAC",
+        }
+    }
+}
+
 pub struct Head {
+    pub codec: Codec,
     pub mime: &'static str,
+    pub path: &'static str,
     pub length: Option<u64>,
     pub seconds: f64,
     pub header: Vec<u8>,
@@ -57,7 +77,9 @@ impl Format {
         header.extend(0u32.to_le_bytes());
         self.describe(&mut header, u32::MAX);
         Head {
+            codec: Codec::Wav,
             mime: MIME,
+            path: PATH,
             length: Some(length),
             seconds: SPAN as f64,
             header,
@@ -73,7 +95,9 @@ impl Format {
         header.extend(b"WAVE");
         self.describe(&mut header, sound);
         Head {
+            codec: Codec::Wav,
             mime: MIME,
+            path: PATH,
             length: None,
             seconds: sound as f64 / self.bytes() as f64,
             header,
@@ -93,21 +117,23 @@ impl Format {
         header.extend(sound.to_le_bytes());
     }
 
-    pub fn encode(self, samples: &[f32]) -> Vec<u8> {
+    pub fn whole(self, samples: &[f32]) -> impl Iterator<Item = i32> {
         let full = ((1u32 << (self.bits - 1)) - 1) as f32;
+        samples.iter().map(move |&sample| {
+            let dither = if self.bits < 24 && sample != 0.0 {
+                fastrand::f32() - fastrand::f32()
+            } else {
+                0.0
+            };
+            (sample * full + dither).round().clamp(-full, full) as i32
+        })
+    }
+
+    pub fn encode(self, samples: &[f32]) -> Vec<u8> {
         let middle = if self.bits == 8 { 128 } else { 0 };
         let depth = self.bits as usize / 8;
-        samples
-            .iter()
-            .flat_map(|&sample| {
-                let dither = if self.bits < 24 && sample != 0.0 {
-                    fastrand::f32() - fastrand::f32()
-                } else {
-                    0.0
-                };
-                let value = (sample * full + dither).round().clamp(-full, full) as i32 + middle;
-                value.to_le_bytes().into_iter().take(depth)
-            })
+        self.whole(samples)
+            .flat_map(|value| (value + middle).to_le_bytes().into_iter().take(depth))
             .collect()
     }
 }
