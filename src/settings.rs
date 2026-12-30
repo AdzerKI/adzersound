@@ -1,5 +1,6 @@
 use crate::Result;
 use crate::format::{DEPTHS, Format, RATES, STEPS};
+use crate::palette::COLOURS;
 use crate::text::{LANGUAGES, Text};
 use crate::upnp::Renderer;
 use windows_registry::CURRENT_USER;
@@ -7,8 +8,11 @@ use windows_registry::CURRENT_USER;
 const HOME: &str = "Software\\AdzerSound";
 const HELD: &str = "Software\\AdzerSound\\Held";
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const THEME: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+const LIGHT: &str = "SystemUsesLightTheme";
 pub const NAME: &str = "AdzerSound";
 const TITLE: &str = "Title";
+const COLOUR: &str = "Color";
 const LANGUAGE: &str = "Language";
 const LAG: &str = "Lag";
 const RATE: &str = "Rate";
@@ -50,6 +54,27 @@ pub fn title() -> String {
 
 pub fn set_title(title: &str) -> Result<()> {
     Ok(CURRENT_USER.create(HOME)?.set_string(TITLE, title)?)
+}
+
+pub fn colour() -> usize {
+    let chosen = CURRENT_USER
+        .open(HOME)
+        .and_then(|home| home.get_string(COLOUR));
+    let chosen = chosen.unwrap_or_default();
+    let known = COLOURS.iter().position(|(code, _)| *code == chosen);
+    known.unwrap_or(0)
+}
+
+pub fn set_colour(colour: usize) -> Result<()> {
+    let (code, _) = COLOURS[colour];
+    Ok(CURRENT_USER.create(HOME)?.set_string(COLOUR, code)?)
+}
+
+pub fn light() -> bool {
+    CURRENT_USER
+        .open(THEME)
+        .and_then(|theme| theme.get_u32(LIGHT))
+        .is_ok_and(|light| light != 0)
 }
 
 pub fn lag() -> u32 {

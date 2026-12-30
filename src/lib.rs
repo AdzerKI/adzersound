@@ -9,6 +9,7 @@ pub mod endpoint;
 pub mod engine;
 pub mod format;
 pub mod lag;
+pub mod palette;
 #[cfg(windows)]
 pub mod prompt;
 pub mod receivers;

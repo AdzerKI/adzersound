@@ -3,8 +3,7 @@
 #define QUOTED(text) #text
 #define STRING(text) QUOTED(text)
 
-LIVE ICON "live.ico"
-STILL ICON "still.ico"
+#include "icons.rc"
 1 24 "program.manifest"
 
 PROMPT DIALOGEX 0, 0, 200, 46

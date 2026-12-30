@@ -1,4 +1,5 @@
 use crate::format::{Format, STEPS};
+use crate::palette::COLOURS;
 
 pub static LANGUAGES: [Text; 2] = [
     Text {
@@ -14,8 +15,10 @@ pub static LANGUAGES: [Text; 2] = [
         own_quality: "Custom",
         delay: "Delay",
         own_delay: "Custom",
-        title: "Name on the receiver",
+        title: "Name",
         own_title: "Custom…",
+        colour: "Color",
+        colours: ["Green", "Orange", "Teal", "Blue", "Purple"],
         language: "Language",
         autostart: "Start with Windows",
         exit: "Exit",
@@ -47,8 +50,10 @@ pub static LANGUAGES: [Text; 2] = [
         own_quality: "Своё",
         delay: "Задержка",
         own_delay: "Своя",
-        title: "Название на ресивере",
+        title: "Имя",
         own_title: "Своё…",
+        colour: "Цвет",
+        colours: ["Зелёный", "Оранжевый", "Бирюзовый", "Синий", "Фиолетовый"],
         language: "Язык",
         autostart: "Запускать с Windows",
         exit: "Выход",
@@ -78,6 +83,8 @@ pub struct Text {
     pub own_delay: &'static str,
     pub title: &'static str,
     pub own_title: &'static str,
+    pub colour: &'static str,
+    pub colours: [&'static str; COLOURS.len()],
     pub language: &'static str,
     pub autostart: &'static str,
     pub exit: &'static str,

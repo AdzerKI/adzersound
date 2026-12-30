@@ -12,6 +12,7 @@ The program is an icon next to the Windows clock. Its menu has everything:
 - the quality, from 8 bit 44.1 kHz to 24 bit 192 kHz;
 - the delay;
 - the name the receiver shows on its display;
+- the color of the icon while the sound plays on the receiver, otherwise it is gray;
 - the language, English or Russian.
 
 The volume keys of Windows change the volume of the receiver.
@@ -30,7 +31,7 @@ There is no release yet, so [build the program](#building) first.
 
 1. Install VB-CABLE and restart the computer.
 2. Run `AdzerSound.exe`. When Windows asks about the network, allow access on private networks: the receiver takes the sound from your computer.
-3. Click the speaker icon next to the clock and choose the receiver.
+3. Click the sound wave icon next to the clock and choose the receiver.
 
 To bring the sound back to the computer, choose its speakers in the same menu.
 
@@ -86,4 +87,4 @@ Start-Process .\AdzerSound.exe 'listen', 60 -RedirectStandardOutput report.txt -
 
 ## License
 
-[MIT](LICENSE). The icon is `speaker` from [Material Symbols](https://github.com/google/material-design-icons) by Google under the [Apache License 2.0](assets/LICENSE). VB-CABLE is a separate product of VB-Audio with its own terms.
+[MIT](LICENSE). VB-CABLE is a separate product of VB-Audio with its own terms.

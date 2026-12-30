@@ -1,6 +1,7 @@
 use crate::discovery::Found;
 use crate::engine::{Shared, Status};
 use crate::format::{DEPTHS, Format, RATES, STEPS};
+use crate::palette::COLOURS;
 use crate::text::LANGUAGES;
 use crate::{Result, endpoint, prompt, settings};
 use std::thread::spawn;
@@ -16,8 +17,7 @@ use windows_core::HSTRING;
 
 const REFRESH: u32 = 500;
 const SURVEY: u32 = 6;
-const LIVE: &str = "LIVE";
-const STILL: &str = "STILL";
+const STILL: u16 = 2 * COLOURS.len() as u16 + 1;
 const NAME: &str = "{name}";
 
 #[derive(Clone, PartialEq)]
@@ -30,6 +30,7 @@ enum Choice {
     Lag(u32),
     Title(String),
     OwnTitle,
+    Colour(usize),
     Language(&'static str),
     Autostart,
     Exit,
@@ -51,7 +52,7 @@ struct Panel<'a> {
     places: Places,
     status: MenuItem,
     items: Vec<(CheckMenuItem, Choice)>,
-    shown: Option<(String, bool)>,
+    shown: Option<(String, u16)>,
     beat: u32,
 }
 
@@ -144,7 +145,8 @@ fn check(text: &str, choice: Choice) -> (CheckMenuItem, Choice) {
 
 impl<'a> Panel<'a> {
     fn new(shared: &'a Shared, found: &'a Found) -> Result<Self> {
-        let icon = TrayIconBuilder::new().with_icon(draw(false)?).build()?;
+        let icon = Icon::from_resource(STILL, None)?;
+        let icon = TrayIconBuilder::new().with_icon(icon).build()?;
         let mut panel = Self {
             shared,
             found,
@@ -206,6 +208,12 @@ impl<'a> Panel<'a> {
         let naming = Submenu::new(text.title, true);
         naming.append_items(&entries(&titles))?;
         naming.append_items(&[&PredefinedMenuItem::separator(), &own_title.0])?;
+        let colours = text.colours.iter().enumerate();
+        let colours: Vec<_> = colours
+            .map(|(colour, name)| check(name, Choice::Colour(colour)))
+            .collect();
+        let colour = Submenu::new(text.colour, true);
+        colour.append_items(&entries(&colours))?;
         let languages = LANGUAGES.iter();
         let languages: Vec<_> = languages
             .map(|text| check(text.name, Choice::Language(text.code)))
@@ -222,6 +230,7 @@ impl<'a> Panel<'a> {
             &quality,
             &delay,
             &naming,
+            &colour,
             &language,
             &autostart.0,
             &PredefinedMenuItem::separator(),
@@ -237,6 +246,7 @@ impl<'a> Panel<'a> {
             lags,
             own,
             titles,
+            colours,
             languages,
             vec![own_title, autostart, exit],
         ]
@@ -273,6 +283,7 @@ impl<'a> Panel<'a> {
                 });
                 Ok(())
             }
+            Choice::Colour(colour) => settings::set_colour(*colour),
             Choice::Language(code) => settings::set_language(code),
             Choice::Autostart => settings::set_autostart(!settings::autostart()),
             Choice::Exit => Ok(()),
@@ -308,12 +319,17 @@ impl<'a> Panel<'a> {
                 Choice::Bits(bits) => *bits == format.bits,
                 Choice::Lag(lag) => *lag == settings::lag(),
                 Choice::Title(title) => *title == settings::title(),
+                Choice::Colour(colour) => *colour == settings::colour(),
                 Choice::Language(code) => *code == text.code,
                 Choice::Autostart => settings::autostart(),
                 Choice::OwnTitle | Choice::Exit => false,
             });
         }
-        let live = matches!(status, Status::Playing(_));
+        let icon = if matches!(status, Status::Playing(_)) {
+            2 * settings::colour() as u16 + settings::light() as u16 + 1
+        } else {
+            STILL
+        };
         let name = receiver.map(|receiver| receiver.name).unwrap_or_default();
         let text = match status {
             Status::Joining => text.joining.replace(NAME, &name),
@@ -325,15 +341,16 @@ impl<'a> Panel<'a> {
             Status::Busy => text.busy.replace(NAME, &name),
             Status::Refused => text.refused.replace(NAME, &name),
         };
-        let shown = Some((text, live));
+        let shown = Some((text, icon));
         if self.shown != shown {
             self.shown = shown;
-            if let Some((text, live)) = &self.shown {
+            if let Some((text, icon)) = &self.shown {
                 self.status.set_text(text.replace('&', "&&"));
                 self.icon.set_tooltip(Some(text))?;
                 let window = HWND(self.icon.window_handle());
                 unsafe { SetWindowTextW(window, &HSTRING::from(text)) }?;
-                self.icon.set_icon(Some(draw(*live)?))?;
+                let icon = Icon::from_resource(*icon, None)?;
+                self.icon.set_icon(Some(icon))?;
             }
         }
         Ok(())
@@ -345,11 +362,4 @@ fn entries(items: &[(CheckMenuItem, Choice)]) -> Vec<&dyn IsMenuItem> {
         .iter()
         .map(|(item, _)| item as &dyn IsMenuItem)
         .collect()
-}
-
-fn draw(live: bool) -> Result<Icon> {
-    Ok(Icon::from_resource_name(
-        if live { LIVE } else { STILL },
-        None,
-    )?)
 }
