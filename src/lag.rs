@@ -68,6 +68,10 @@ impl Control {
         self.broken
     }
 
+    pub fn lag(&self) -> Option<f64> {
+        (!self.seen.is_empty()).then(|| self.median())
+    }
+
     pub fn learned(&mut self) -> Option<Lesson> {
         self.lesson.take()
     }

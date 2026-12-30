@@ -71,7 +71,9 @@ pub fn run(shared: &Shared, found: &Found) -> Result<()> {
             let choice = panel.items.iter().find(|(item, _)| event.id() == item.id());
             match choice.map(|(_, choice)| choice.clone()) {
                 Some(Choice::Exit) if prompt::leave(settings::text())? => {
-                    return route::to_computer();
+                    let outcome = route::to_computer();
+                    shared.leave();
+                    return outcome;
                 }
                 Some(choice) => {
                     let _ = panel.act(&choice);

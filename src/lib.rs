@@ -8,6 +8,7 @@ pub mod endpoint;
 #[cfg(windows)]
 pub mod engine;
 pub mod format;
+pub mod hum;
 pub mod lag;
 pub mod palette;
 #[cfg(windows)]

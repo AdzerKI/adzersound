@@ -9,8 +9,8 @@ pub const STUCK: Duration = Duration::from_secs(10);
 pub const BLOCK: usize = SOURCE as usize * 12 / 1000;
 
 const OPENING: Duration = Duration::from_secs(12);
-const LOUD: Duration = Duration::from_secs(1);
-const AUDIBLE: f32 = 0.01;
+const GAP: Duration = Duration::from_millis(250);
+pub const AUDIBLE: f32 = 0.01;
 
 pub struct Tape {
     pub format: Format,
@@ -29,9 +29,30 @@ struct State {
     fed: Instant,
     joined: bool,
     closed: bool,
-    loud: Option<Instant>,
+    loud: Option<Stretch>,
+    lag: Option<Duration>,
     faltered: bool,
     deaf: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Stretch {
+    woke: Instant,
+    last: Instant,
+}
+
+impl Stretch {
+    fn grown(before: Option<Self>, now: Instant) -> Self {
+        let woke = before.filter(|it| now - it.last < GAP);
+        Self {
+            woke: woke.map_or(now, |it| it.woke),
+            last: now,
+        }
+    }
+
+    fn lasts(&self, length: Duration, now: Instant) -> bool {
+        now - self.last < GAP && now - self.woke > length
+    }
 }
 
 pub struct Block {
@@ -53,6 +74,7 @@ impl Tape {
             joined: false,
             closed: false,
             loud: None,
+            lag: None,
             faltered: false,
             deaf: false,
         };
@@ -71,13 +93,21 @@ impl Tape {
         let mut state = self.state();
         state.frames.extend(frames);
         if frames.iter().flatten().any(|sample| sample.abs() > AUDIBLE) {
-            state.loud = Some(Instant::now());
+            state.loud = Some(Stretch::grown(state.loud, Instant::now()));
         }
         self.ready.notify_one();
     }
 
-    pub fn loud(&self) -> bool {
-        self.state().loud.is_some_and(|at| at.elapsed() < LOUD)
+    pub fn trail(&self, lag: f64) {
+        self.state().lag = Some(Duration::from_secs_f64(lag.max(0.0)));
+    }
+
+    pub fn heard(&self, length: Duration) -> bool {
+        let state = self.state();
+        let (Some(loud), Some(lag)) = (state.loud, state.lag) else {
+            return false;
+        };
+        loud.lasts(lag + length, Instant::now())
     }
 
     pub fn falter(&self) {
@@ -161,6 +191,7 @@ impl Tape {
         state.cutting = false;
         state.rising = true;
         state.ratio = 1.0;
+        state.lag = None;
         state.joined = true;
         state.fed = Instant::now();
     }
@@ -273,6 +304,28 @@ mod tests {
             assert!(!tape.lost());
             tape.close();
         });
+    }
+
+    #[test]
+    fn sound_lasts_only_from_end_of_pause_until_next_one() {
+        let start = Instant::now();
+        let packet = Duration::from_millis(10);
+        let play = |before: Option<Stretch>, from: Instant| {
+            let packets = (0..200).map(|index| from + packet * index);
+            packets.fold(before, |before, now| Some(Stretch::grown(before, now)))
+        };
+        let length = Duration::from_secs(1);
+        let first = play(None, start).unwrap();
+        for (pause, lasts, resumed) in [(GAP / 2, true, true), (GAP * 2, false, false)] {
+            let again = first.last + pause;
+            assert_eq!(first.lasts(length, again), lasts);
+            assert_eq!(
+                Stretch::grown(Some(first), again).lasts(length, again),
+                resumed
+            );
+            let later = play(Some(first), again).unwrap();
+            assert!(later.lasts(length, again + packet * 200));
+        }
     }
 
     #[test]

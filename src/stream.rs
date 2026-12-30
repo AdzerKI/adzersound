@@ -1,4 +1,5 @@
 use crate::format::{Head, SOURCE};
+use crate::hum::Hum;
 use crate::tape::{BLOCK, Frame, LOST, STUCK, Tape};
 use crate::{Result, lag};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
@@ -54,7 +55,9 @@ fn answer(mut stream: TcpStream, tape: &Tape, head: &Head) -> Result<()> {
     tape.rewind();
     let mut resampler = resampler(tape.format.rate)?;
     let mut shaped = vec![0.0; resampler.output_frames_max() * 2];
-    while let Some(block) = tape.take() {
+    let mut hum = Hum::new(tape.format.bits);
+    while let Some(mut block) = tape.take() {
+        hum.fill(&mut block.frames);
         resampler.set_resample_ratio_relative(block.ratio, true)?;
         let count = shape(&mut resampler, &block.frames, &mut shaped)?;
         stream.write_all(&tape.format.encode(&shaped[..count * 2]))?;

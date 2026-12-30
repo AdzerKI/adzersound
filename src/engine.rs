@@ -19,6 +19,8 @@ const SHARP: Duration = Duration::from_millis(150);
 const REST: Duration = Duration::from_millis(750);
 const TOUCH: Duration = Duration::from_millis(100);
 const LOOK: u32 = 20;
+const CHANGE: f64 = 0.06;
+const ECHO: Duration = Duration::from_secs(3);
 const HUSH: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -40,6 +42,7 @@ pub struct Shared {
     broken: Mutex<Option<Instant>>,
     chosen: AtomicBool,
     anew: AtomicBool,
+    leaving: AtomicBool,
 }
 
 impl Shared {
@@ -49,6 +52,16 @@ impl Shared {
 
     pub fn retune(&self) {
         self.anew.store(true, Ordering::Relaxed);
+    }
+
+    pub fn leave(&self) {
+        self.leaving.store(true, Ordering::Relaxed);
+        let limit = Instant::now() + LOST;
+        while matches!(self.status(), Status::Joining | Status::Playing(_))
+            && Instant::now() < limit
+        {
+            sleep(POLL);
+        }
     }
 
     pub fn status(&self) -> Status {
@@ -160,7 +173,7 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
     let extra = known(&settings::EXTRA).unwrap_or_default();
     let expected = start.filter(|_| !anew);
     let mut control = Control::new(expected, extra, *shared.broken.lock().unwrap());
-    let mut trusted = anew;
+    let (mut trusted, mut shown) = (anew, None);
     let (mut second, mut heard, mut asked) = (None, Instant::now(), Instant::now());
     let keep = |control: &mut Control| {
         *shared.broken.lock().unwrap() = control.broken();
@@ -172,6 +185,11 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
             _ => Ok(()),
         }
     };
+    let again = || {
+        let _ = renderer.stop();
+        shared.claim(&renderer.id);
+        Ok(())
+    };
     while !tape.closed() && !tape.lost() {
         if tape.faltered() {
             if let Some(rise) = control.fail(Instant::now()) {
@@ -180,18 +198,16 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
             keep(&mut control)?;
         }
         if tape.deaf() {
-            shared.claim(&renderer.id);
-            return Ok(());
+            return again();
         }
         if asked.elapsed() > WATCH {
             let chosen = settings::receiver().is_some_and(|receiver| receiver.id == renderer.id);
-            if !chosen || !directed() {
+            if !chosen || shared.leaving.load(Ordering::Relaxed) || !directed() {
                 return renderer.stop();
             }
             let changed = settings::format() != tape.format || settings::title() != title;
             if changed || shared.anew.load(Ordering::Relaxed) {
-                shared.claim(&renderer.id);
-                return Ok(());
+                return again();
             }
             shared.claimed(&renderer.id);
             asked = Instant::now();
@@ -208,11 +224,11 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
         {
             if before.elapsed() < SHARP {
                 let lag = tape.head() - at as f64;
+                tape.trail(lag);
                 trusted |= start.is_some_and(|start| usual(lag, start));
                 if !trusted {
                     shared.retune();
-                    shared.claim(&renderer.id);
-                    return Ok(());
+                    return again();
                 }
                 match control.observe(lag, heard) {
                     Step::Hold => {}
@@ -220,7 +236,12 @@ fn follow(renderer: &Arc<Renderer>, tape: &Arc<Tape>, shared: &Shared) -> Result
                     Step::Shift(excess) => tape.shift(excess),
                 }
                 keep(&mut control)?;
-                shared.show(Status::Playing(Some(lag)));
+                if let Some(lag) = control.lag()
+                    && shown.is_none_or(|shown: f64| (shown - lag).abs() > CHANGE)
+                {
+                    shown = Some(lag);
+                }
+                shared.show(Status::Playing(shown));
             } else if shared.status() == Status::Joining {
                 shared.show(Status::Playing(None));
             }
@@ -236,11 +257,17 @@ fn guard(renderer: &Renderer, tape: &Tape) {
     let (mut proved, mut silent) = (false, None);
     while !tape.closed() {
         sleep(WATCH);
-        if !tape.loud() {
+        if !tape.heard(ECHO) {
             silent = None;
             continue;
         }
-        match renderer.sounding() {
+        let asked = Instant::now();
+        let answer = renderer.sounding();
+        if !tape.heard(ECHO + asked.elapsed()) {
+            silent = None;
+            continue;
+        }
+        match answer {
             Ok(true) => (proved, silent) = (true, None),
             Ok(false) if proved && silent.is_none() => {
                 silent = Some(Instant::now());

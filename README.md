@@ -47,6 +47,8 @@ A receiver gathers a small reserve of sound before it starts to play, and the pr
 
 If the sound breaks twice within 10 minutes, the reserve is too small. This happens over Wi-Fi when the connection stalls for a moment. The program adds 0.1 seconds and repeats this until the breaks stop. It remembers the reserve for each quality, separately for the cable and for Wi-Fi.
 
+A receiver may take complete silence for a lost signal. In pauses, 16 and 24 bit streams therefore carry a very quiet 10 Hz tone, which people can't hear. There is no tone under the music.
+
 ## Adding a receiver
 
 Everything common to UPnP receivers is in the core. What is special about a brand is in its own folder in `src/receivers`, see [`denon`](src/receivers/denon/mod.rs) for an example.
