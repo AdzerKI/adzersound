@@ -9,7 +9,7 @@ const NEAR: f64 = 0.15;
 const SLACK: f64 = 0.3;
 const SHARE: f64 = 0.5;
 const SAME: Duration = Duration::from_secs(10);
-const RISE: f64 = 0.1;
+const RISE: f64 = 0.2;
 const PACE: f64 = 0.003;
 const GAIN: f64 = 2.0 * PACE;
 const LEARN: f64 = PACE * PACE;
@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn only_break_soon_after_another_adds_to_reserve() {
         for (calm, back, lesson) in [
-            (STEADY / 2, 0.7, Some(Lesson::Extra(RISE))),
+            (STEADY / 2, 0.6, Some(Lesson::Extra(RISE))),
             (STEADY + BEAT * 9, 0.8, None),
         ] {
             let mut stream = Stream::new(0.0, None);
