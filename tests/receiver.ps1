@@ -138,6 +138,50 @@ namespace AdzerSound {
         }
     }
 
+    [StructLayout(LayoutKind.Sequential)] public struct Property { public Guid Kind; public int Number; }
+    [StructLayout(LayoutKind.Sequential)] public struct Text { public long Kind; public IntPtr Words, Rest; }
+
+    [ComImport, Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IPolicyConfig {
+        void GetMixFormat();
+        void GetDeviceFormat();
+        void ResetDeviceFormat();
+        void SetDeviceFormat();
+        void GetProcessingPeriod();
+        void SetProcessingPeriod();
+        void GetShareMode();
+        void SetShareMode();
+        void GetPropertyValue();
+        void SetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string device, int effects, ref Property property, ref Text value);
+        void SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string device, int role);
+        void SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string device, int visible);
+    }
+
+    public static class Output {
+        const long WideString = 31;
+        static readonly Guid Policy = new Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9");
+        static readonly Guid Device = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0");
+
+        static IPolicyConfig Open() {
+            return (IPolicyConfig)Activator.CreateInstance(Type.GetTypeFromCLSID(Policy));
+        }
+
+        static string Whole(string id) {
+            return "{0.0.0.00000000}." + id;
+        }
+
+        public static void Rename(string id, string name) {
+            var property = new Property { Kind = Device, Number = 2 };
+            var text = new Text { Kind = WideString, Words = Marshal.StringToCoTaskMemUni(name), Rest = IntPtr.Zero };
+            try { Open().SetPropertyValue(Whole(id), 0, ref property, ref text); }
+            finally { Marshal.FreeCoTaskMem(text.Words); }
+        }
+
+        public static void Hide(string id) {
+            Open().SetEndpointVisibility(Whole(id), 0);
+        }
+    }
+
     public static class Menu {
         const uint Tray = 6002, RightUp = 0x0205, Down = 2, Up = 4, Handle = 0x01E1, ByPosition = 0x0400;
         const int LongerThanMenuShowDelay = 700;

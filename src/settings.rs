@@ -16,6 +16,8 @@ const THEME: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Perso
 const LIGHT: &str = "SystemUsesLightTheme";
 pub const NAME: &str = "AdzerSound";
 const CABLE: &str = "Cable";
+const LABEL: &str = "Label";
+const HIDDEN: &str = "Hidden";
 const TITLE: &str = "Title";
 const COLOUR: &str = "Color";
 const LANGUAGE: &str = "Language";
@@ -69,6 +71,23 @@ pub fn own_cable() -> bool {
 
 pub fn set_own_cable() -> Result<()> {
     Ok(LOCAL_MACHINE.create(HOME)?.set_u32(CABLE, 1)?)
+}
+
+pub fn fresh() -> bool {
+    let homes = [CURRENT_USER, LOCAL_MACHINE].map(|root| root.open(HOME));
+    homes.iter().all(|home| home.is_err())
+}
+
+pub fn former_cable() -> Option<(String, Vec<String>)> {
+    let home = LOCAL_MACHINE.open(HOME).ok()?;
+    let label = home.get_string(LABEL).ok()?;
+    Some((label, home.get_multi_string(HIDDEN).ok()?))
+}
+
+pub fn set_former_cable(label: &str, hidden: &[String]) -> Result<()> {
+    let home = LOCAL_MACHINE.create(HOME)?;
+    home.set_string(LABEL, label)?;
+    Ok(home.set_multi_string(HIDDEN.to_owned(), hidden)?)
 }
 
 pub fn text() -> &'static Text {

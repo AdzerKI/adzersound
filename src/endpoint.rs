@@ -111,16 +111,34 @@ pub fn installed() -> Result<bool> {
     }
 }
 
-pub fn arrange(spare: bool) -> Result<()> {
+fn id(device: &IMMDevice) -> Result<String> {
+    unsafe {
+        let id = device.GetId()?;
+        let text = id.to_string();
+        CoTaskMemFree(Some(id.0.cast()));
+        Ok(text?)
+    }
+}
+
+fn ids(chosen: impl Fn(&IMMDevice) -> bool) -> Result<Vec<String>> {
+    let cables = cables()?.into_iter().filter(chosen);
+    cables.map(|device| id(&device)).collect()
+}
+
+pub fn spare() -> Result<Vec<String>> {
+    ids(|device| !stereo(device))
+}
+
+pub fn hidden() -> Result<Vec<String>> {
+    ids(|device| unsafe { device.GetState() }.is_ok_and(|state| state == DEVICE_STATE_DISABLED))
+}
+
+pub fn hide(hidden: &[String]) -> Result<()> {
     let policy = policy()?;
-    for device in cables()? {
-        let visible = spare || stereo(&device);
-        unsafe {
-            let id = device.GetId()?;
-            let outcome = policy.set_endpoint_visibility(PCWSTR(id.0), visible as i32);
-            CoTaskMemFree(Some(id.0.cast()));
-            outcome.ok()?;
-        }
+    for id in ids(|_| true)? {
+        let visible = !hidden.contains(&id);
+        let id = HSTRING::from(id);
+        unsafe { policy.set_endpoint_visibility(PCWSTR(id.as_ptr()), visible as i32) }.ok()?;
     }
     Ok(())
 }
@@ -173,12 +191,20 @@ pub fn select(id: &str) -> Result<()> {
     Ok(())
 }
 
+fn output() -> Result<IMMDevice> {
+    let output = cables()?.into_iter().find(stereo);
+    Ok(output.ok_or("no VB-CABLE device")?)
+}
+
+pub fn name() -> Result<String> {
+    Ok(property(&output()?, &PKEY_Device_DeviceDesc)?.to_string())
+}
+
 pub fn label(name: &str) -> Result<()> {
-    let cable = cable()?;
-    if cable.get_description()? == name {
+    if self::name()? == name {
         return Ok(());
     }
-    let (id, name) = (HSTRING::from(cable.get_id()?), HSTRING::from(name));
+    let (id, name) = (HSTRING::from(id(&output()?)?), HSTRING::from(name));
     let text = PROPVARIANT_0_0 {
         vt: VT_LPWSTR,
         Anonymous: PROPVARIANT_0_0_0 {

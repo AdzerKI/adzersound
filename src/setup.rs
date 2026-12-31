@@ -21,8 +21,10 @@ pub fn install(package: &Path) -> Result<()> {
         if let Ok(output) = output {
             endpoint::select(&output)?;
         }
+    } else if settings::fresh() {
+        settings::set_former_cable(&endpoint::name()?, &endpoint::hidden()?)?;
     }
-    endpoint::arrange(false)
+    endpoint::hide(&endpoint::spare()?)
 }
 
 pub fn remove() -> Result<()> {
@@ -33,8 +35,10 @@ pub fn remove() -> Result<()> {
             drive(Path::new(&program), "-u", || Ok(!endpoint::installed()?))?;
         }
     } else if endpoint::installed()? {
-        endpoint::arrange(true)?;
-        endpoint::label(endpoint::MAKER_LABEL)?;
+        let (label, hidden) = settings::former_cable()
+            .unwrap_or_else(|| (endpoint::MAKER_LABEL.to_owned(), Vec::new()));
+        endpoint::label(&label)?;
+        endpoint::hide(&hidden)?;
     }
     settings::forget()
 }

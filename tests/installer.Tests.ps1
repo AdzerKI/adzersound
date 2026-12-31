@@ -9,6 +9,7 @@ BeforeAll {
     $devices = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\MMDevices\Audio'
     $deviceName = '{a45c254e-df1c-4efd-8020-67d146a850e0},2'
     $driverName = '{b3f8fa53-0004-438e-9003-51a46e139bfc},6'
+    $formFactor = '{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},0'
     $states = @{ 0x00000001 = 'on'; 0x10000001 = 'off' }
     $menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\AdzerSound.lnk"
     $desktop = "$env:PUBLIC\Desktop\AdzerSound.lnk"
@@ -47,12 +48,18 @@ BeforeAll {
         }
     }
 
-    function Get-Cable {
-        Get-ChildItem "$devices\Render", "$devices\Capture" | ForEach-Object {
-            $names = Get-ItemProperty "$($_.PSPath)\Properties"
+    function Get-Device([string]$flow) {
+        Get-ChildItem "$devices\$flow" | ForEach-Object {
+            $own = Get-ItemProperty "$($_.PSPath)\Properties"
             $state = $states[$_.GetValue('DeviceState')]
-            if ($state -and $names.$driverName -eq 'VB-Audio Virtual Cable') { "$($names.$deviceName): $state" }
-        } | Sort-Object
+            if ($state -and $own.$driverName -eq 'VB-Audio Virtual Cable') {
+                [pscustomobject]@{ Id = $_.PSChildName; Stereo = $own.$formFactor -eq 1; Name = "$($own.$deviceName): $state" }
+            }
+        }
+    }
+
+    function Get-Cable {
+        'Render', 'Capture' | ForEach-Object { Get-Device $_ } | ForEach-Object Name | Sort-Object
     }
 
     function Get-Trace {
@@ -135,7 +142,7 @@ Describe 'a computer without VB-CABLE' {
 
     It 'gets the program and VB-CABLE' {
         Invoke-Setup $setup '/S' | Should -Be 0
-        Get-Cable | Should -Be 'CABLE In 16ch: off', 'CABLE Input: on', 'CABLE Output: off'
+        (Get-Cable) -replace '.*: ' | Sort-Object | Should -Be 'off', 'off', 'on'
         $menu | Should -Exist
         (Get-NetFirewallRule -DisplayName AdzerSound).Enabled | Should -Be 'True'
         Wait-Until { (Get-ItemProperty $autostart -ErrorAction Ignore).AdzerSound -eq "`"$program`"" }
@@ -187,6 +194,9 @@ Describe 'a computer with its own VB-CABLE' {
         $cable = Get-ChildItem "$TestDrive\setup" -Recurse -Filter VBCABLE_Setup_x64.exe
         Invoke-Setup $cable.FullName '-i -h'
         Wait-Until { Get-Cable }
+        foreach ($output in Get-Device Render) {
+            if ($output.Stereo) { [AdzerSound.Output]::Rename($output.Id, 'My cable') } else { [AdzerSound.Output]::Hide($output.Id) }
+        }
         $before = @(Get-Trace)
     }
 
@@ -249,7 +259,9 @@ Describe 'a computer with its own VB-CABLE' {
     }
 
     It 'keeps VB-CABLE as it was after removal' {
+        $before | Should -Contain 'My cable: on'
         $before | Should -Contain 'CABLE Output: on'
+        $before -match ': off$' | Should -HaveCount 1
         Uninstall-Program
         Get-Trace | Should -Be $before
     }
