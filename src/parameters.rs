@@ -155,11 +155,11 @@ fn page(text: &Text) -> String {
     let mut lines: Vec<String> = remark(text.preface).collect();
     let mut told = BTreeSet::new();
     for (name, section) in USUAL.as_table().into_iter().flatten() {
-        let adapter = ADAPTERS.iter().find(|adapter| adapter.section() == name);
-        let owner = adapter.map_or(text.common.to_owned(), |it| {
-            format!("{}: {}", it.makers().join(", "), text.own)
-        });
-        lines.extend([String::new(), format!("# {owner}"), format!("[{name}]")]);
+        lines.push(String::new());
+        if let Some(adapter) = ADAPTERS.iter().find(|adapter| adapter.section() == name) {
+            lines.push(format!("# {}: {}", adapter.makers().join(", "), text.own));
+        }
+        lines.push(format!("[{name}]"));
         for (key, value) in section.as_table().into_iter().flatten() {
             let mut known = LIMITS.iter().zip(text.about);
             let Some(((_, unit, range), about)) = known.find(|((name, ..), _)| name == key) else {
