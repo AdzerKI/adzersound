@@ -16,7 +16,6 @@ const TRANSPORT: &str = "urn:schemas-upnp-org:service:AVTransport:";
 const RENDERING: &str = "urn:schemas-upnp-org:service:RenderingControl:";
 const CONNECTION: &str = "urn:schemas-upnp-org:service:ConnectionManager:";
 const INSTANCE: &str = "<InstanceID>0</InstanceID>";
-const WAVES: [&str; 4] = ["audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"];
 const MASTER: &str = "<Channel>Master</Channel>";
 
 pub struct Renderer {
@@ -104,22 +103,16 @@ impl Renderer {
         if let Some(own) = self.adapter.head(format) {
             return vec![own.codec];
         }
-        let wave = self.named(&WAVES).is_some();
         match self.flac() {
-            Some(_) if wave => vec![Codec::Wav, Codec::Flac],
             Some(_) => vec![Codec::Flac, Codec::Wav],
             None => vec![Codec::Wav],
         }
     }
 
     fn flac(&self) -> Option<&'static str> {
-        self.named(&flac::MIMES)
-    }
-
-    fn named(&self, mimes: &[&'static str]) -> Option<&'static str> {
         let known = self.kinds().ok()?;
         let known = |mime: &&str| known.iter().any(|kind| kind == mime);
-        mimes.iter().copied().find(known)
+        flac::MIMES.iter().copied().find(known)
     }
 
     pub fn stopped(&self) -> bool {
@@ -386,17 +379,12 @@ mod tests {
     }
 
     #[test]
-    fn wave_goes_first_unless_equipment_names_only_flac() {
+    fn flac_goes_first_to_equipment_which_names_it() {
         let format = Format::new(96_000, 24);
         for (sink, codecs, mime) in [
             (
-                "http-get:*:audio/wav:*,http-get:*:audio/flac:*",
-                &[Codec::Wav, Codec::Flac][..],
-                "audio/flac",
-            ),
-            (
-                "http-get:*:audio/x-flac:DLNA.ORG_OP=01",
-                &[Codec::Flac, Codec::Wav],
+                "http-get:*:audio/wav:*,http-get:*:audio/x-flac:DLNA.ORG_OP=01",
+                &[Codec::Flac, Codec::Wav][..],
                 "audio/x-flac",
             ),
             ("http-get:*:audio/wav:*", &[Codec::Wav], "audio/flac"),
