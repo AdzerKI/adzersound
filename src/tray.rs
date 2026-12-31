@@ -278,7 +278,6 @@ impl Panel {
         let menu = Menu::new();
         menu.append_items(&[&self.status, &PredefinedMenuItem::separator()])?;
         menu.append_items(&entries(&outputs))?;
-        menu.append(&PredefinedMenuItem::separator())?;
         menu.append_items(&entries(&receivers))?;
         menu.append_items(&[
             &PredefinedMenuItem::separator(),
