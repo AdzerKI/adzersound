@@ -44,6 +44,7 @@ pub struct Head {
     pub path: &'static str,
     pub length: Option<u64>,
     pub seconds: f64,
+    pub opening: f64,
     pub header: Vec<u8>,
 }
 
@@ -82,6 +83,7 @@ impl Format {
             path: PATH,
             length: Some(length),
             seconds: SPAN as f64,
+            opening: 0.0,
             header,
         }
     }
@@ -100,6 +102,7 @@ impl Format {
             path: PATH,
             length: None,
             seconds: sound as f64 / self.bytes() as f64,
+            opening: 0.0,
             header,
         }
     }

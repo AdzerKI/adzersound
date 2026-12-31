@@ -234,7 +234,7 @@ fn follow(
 ) -> Result<()> {
     let wish = settings::codec();
     let head = renderer.head(tape.format, codec)?;
-    let (mime, path) = (head.mime, head.path);
+    let (mime, path, opening) = (head.mime, head.path, head.opening);
     let link = renderer.link(codec);
     let end = head.seconds - LOST.as_secs_f64();
     let port = stream::start(tape.clone(), head)?;
@@ -267,7 +267,7 @@ fn follow(
     let ahead = control.ahead();
     tape.lead(ahead);
     if let Some(goal) = control.goal() {
-        tape.fill(tuning.common.silence.max(goal + NOTICE));
+        tape.fill(tuning.common.silence.max(goal + NOTICE).max(opening));
     }
     settings::set_stream(&uri)?;
     renderer.play(&uri, mime, &title)?;

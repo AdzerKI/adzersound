@@ -1,23 +1,36 @@
 use crate::Result;
 use crate::format::{CHANNELS, Codec, Format, Head, SOURCE, SPAN};
 use crate::tape::BLOCK;
-use flac_codec::metadata::{Block, Streaminfo, write_blocks};
+use flac_codec::metadata::{Block, SeekPoint, SeekTable, Streaminfo, write_blocks};
 use flac_codec::stream::{
     ChannelAssignment, Frame, FrameHeader, FrameNumber, Independent, Subframe, SubframeWidth,
 };
+use std::num::NonZero;
 
 pub const MIMES: [&str; 2] = ["audio/flac", "audio/x-flac"];
 const PATH: &str = "/windows.flac";
+const SNIFF: u32 = 5 * 65_536;
 
 pub fn head(format: Format, mime: &'static str) -> Result<Head> {
+    let form = form(format)?;
+    let length = form.total_samples.map_or(0, NonZero::get);
+    let start = SeekPoint::Defined {
+        sample_offset: 0,
+        byte_offset: 0,
+        frame_samples: form.maximum_block_size,
+    };
+    let table = SeekTable {
+        points: vec![start].try_into()?,
+    };
     let mut header = Vec::new();
-    write_blocks(&mut header, [Block::from(form(format)?)])?;
+    write_blocks(&mut header, [Block::from(form), Block::from(table)])?;
     Ok(Head {
         codec: Codec::Flac,
         mime,
         path: PATH,
         length: None,
-        seconds: SPAN as f64,
+        seconds: length as f64 / format.rate as f64,
+        opening: SNIFF as f64 / format.bytes() as f64,
         header,
     })
 }
@@ -25,6 +38,7 @@ pub fn head(format: Format, mime: &'static str) -> Result<Head> {
 fn form(format: Format) -> Result<Streaminfo> {
     let block = (format.rate as usize * BLOCK / SOURCE as usize) as u16;
     let bits = (format.bits as u32).try_into();
+    let span = NonZero::new(SPAN * format.rate as u64);
     Ok(Streaminfo {
         minimum_block_size: block,
         maximum_block_size: block,
@@ -33,7 +47,7 @@ fn form(format: Format) -> Result<Streaminfo> {
         sample_rate: format.rate,
         channels: (CHANNELS as u8).try_into()?,
         bits_per_sample: bits.map_err(|_| "FLAC does not take these bits")?,
-        total_samples: None,
+        total_samples: span.map(|span| span.min(Streaminfo::MAX_TOTAL_SAMPLES)),
         md5: None,
     })
 }
@@ -90,12 +104,13 @@ mod tests {
     use crate::format::STEPS;
     use flac_codec::decode::FlacSampleReader;
 
+    const DAYS: f64 = 4.0 * 24.0 * 3600.0;
+
     #[test]
-    fn every_quality_is_the_same_sound_in_whole_blocks_without_end() {
+    fn every_quality_is_the_same_sound_in_whole_blocks_which_lasts_days_and_winds() {
         for format in STEPS {
             let head = head(format, MIMES[0]).unwrap();
-            assert!(head.length.is_none() && head.header[21] & 0x0F == 0);
-            assert_eq!(head.header[22..26], [0; 4]);
+            assert!(head.length.is_none() && head.seconds > DAYS);
             let (mut flac, mut stream) = (Flac::new(format).unwrap(), head.header);
             let block = flac.form.maximum_block_size as usize;
             let loud = (1 << (format.bits - 1)) - 1;
@@ -109,10 +124,27 @@ mod tests {
                 stream.extend(flac.encode(part.iter().copied()).unwrap());
                 sound.extend(part);
             }
-            let mut heard = Vec::new();
             let mut reader = FlacSampleReader::new(stream.as_slice()).unwrap();
-            reader.read_to_end(&mut heard).unwrap();
+            let blocks = reader.metadata();
+            assert_eq!(blocks.get::<SeekTable>().unwrap().points.len(), 1);
+            let length = blocks.streaminfo().total_samples.unwrap().get();
+            assert_eq!(length as f64 / format.rate as f64, head.seconds);
+            let mut heard = Vec::new();
+            assert!(reader.read_to_end(&mut heard).is_err());
             assert_eq!(heard, sound[..block * 6]);
+        }
+    }
+
+    #[test]
+    fn opening_silence_holds_all_that_television_reads_before_playing() {
+        for format in STEPS {
+            let head = head(format, MIMES[0]).unwrap();
+            let mut flac = Flac::new(format).unwrap();
+            let frames = (head.opening * format.rate as f64).ceil() as usize;
+            let frames = frames.next_multiple_of(flac.form.maximum_block_size as usize);
+            let silence = vec![0; frames * CHANNELS as usize];
+            let bytes = flac.encode(silence.into_iter()).unwrap();
+            assert!(bytes.len() > SNIFF as usize, "{format:?}");
         }
     }
 
