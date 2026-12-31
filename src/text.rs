@@ -1,4 +1,4 @@
-use crate::format::{Format, STEPS};
+use crate::format::{Codec, Format, STEPS};
 use crate::palette::COLOURS;
 use crate::parameters::LIMITS;
 
@@ -184,12 +184,15 @@ impl Text {
         format!("{} {}", self.number(&number), self.second)
     }
 
-    pub fn sound(&self, format: Format, lag: Option<f64>) -> String {
-        let sound = format!("{} {}", self.bits(format.bits), self.hertz(format.rate));
-        match lag {
-            Some(lag) => format!("{sound}, {} {}", self.lag, self.seconds(lag)),
-            None => sound,
-        }
+    pub fn sound(&self, format: Format) -> String {
+        format!("{} {}", self.bits(format.bits), self.hertz(format.rate))
+    }
+
+    pub fn stream(&self, codec: Codec, format: Format, lag: Option<f64>) -> String {
+        let sound = [codec.name().to_owned(), self.bits(format.bits)];
+        let lag = lag.map(|lag| format!("{} {}", self.lag, self.seconds(lag)));
+        let parts = sound.into_iter().chain([self.hertz(format.rate)]);
+        parts.chain(lag).collect::<Vec<_>>().join(" | ")
     }
 
     fn number(&self, number: &str) -> String {
@@ -202,13 +205,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sound_is_named_with_units_and_decimal_point_of_language() {
+    fn stream_is_named_with_units_and_decimal_point_of_language() {
         let format = Format::new(44_100, 16);
-        for (text, (sound, more, less)) in LANGUAGES.iter().zip([
-            ("16 bit 44.1 kHz, delay 0.6 s", "+0.1 s", "−0.1 s"),
-            ("16 бит 44,1 кГц, задержка 0,6 с", "+0,1 с", "−0,1 с"),
+        for (text, (stream, more, less)) in LANGUAGES.iter().zip([
+            ("FLAC | 16 bit | 44.1 kHz | delay 0.6 s", "+0.1 s", "−0.1 s"),
+            (
+                "FLAC | 16 бит | 44,1 кГц | задержка 0,6 с",
+                "+0,1 с",
+                "−0,1 с",
+            ),
         ]) {
-            assert_eq!(text.sound(format, Some(0.6)), sound);
+            assert_eq!(text.stream(Codec::Flac, format, Some(0.6)), stream);
             assert_eq!([text.step(0.1), text.step(-0.1)], [more, less]);
         }
     }

@@ -21,7 +21,7 @@ After a break the sound resumes by itself only on brands with an adapter. An ada
 - `section`, `usual`: the section of the brand in `AdzerSound.toml` and its defaults from `parameters.toml` next to the adapter, required
 - `on_network`: the power is on and the network input is selected
 - `sounding`: there is a signal at the input
-- `head`: the WAV of the brand, with the MIME type, length and header; "Auto" takes only it, and without it FLAC if the equipment names it, or WAV, whichever has the smaller delay
+- `head`: the WAV of the brand, with the MIME type, length and header; "Auto" takes only it, and without it the common WAV, or FLAC for equipment that takes only FLAC or refused WAV
 - `reserve`: the delay for a quality not measured yet
 
 Defaults of a brand:

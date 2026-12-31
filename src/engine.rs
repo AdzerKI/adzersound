@@ -38,6 +38,7 @@ pub enum Status {
 pub struct Shared {
     status: Mutex<Status>,
     player: Mutex<Option<String>>,
+    codec: Mutex<Option<Codec>>,
     claim: Mutex<Option<(String, Instant)>>,
     broken: Mutex<Option<Instant>>,
     chosen: AtomicBool,
@@ -80,6 +81,10 @@ impl Shared {
 
     pub fn status(&self) -> Status {
         *self.status.lock().unwrap()
+    }
+
+    pub fn codec(&self) -> Codec {
+        self.codec.lock().unwrap().unwrap_or(Codec::Wav)
     }
 
     pub fn status_of(&self, receiver: Option<&str>) -> Status {
@@ -185,7 +190,7 @@ fn step(shared: &Shared, found: &Found) -> Status {
         Ok(()) if unheard && !renderer.free(None).unwrap_or(true) => Status::Refused,
         Ok(()) => Status::Quiet,
     };
-    let refused = status == Status::Refused && !heard;
+    let refused = status == Status::Refused && !heard && renderer.stopped();
     if refused || heard {
         let _ = settings::set_refused(&renderer.link(codec), format, refused);
     }
@@ -199,13 +204,10 @@ fn step(shared: &Shared, found: &Found) -> Status {
 }
 
 fn fitting(renderer: &Renderer, format: Format) -> Codec {
-    let trouble = |codec: &Codec| {
-        let link = renderer.link(*codec);
-        let extra = settings::EXTRA.own(&link, format).unwrap_or(0);
-        (settings::refused(&link, format), extra)
-    };
-    let known = renderer.codecs(format).into_iter();
-    known.min_by_key(trouble).unwrap_or(Codec::Wav)
+    let known = renderer.codecs(format);
+    let taken = |codec: &&Codec| !settings::refused(&renderer.link(**codec), format);
+    let fit = known.iter().find(taken).or(known.first());
+    fit.copied().unwrap_or(Codec::Wav)
 }
 
 fn play(
@@ -247,6 +249,7 @@ fn follow(
     spawn(move || guard(&played, &recorded));
     shared.show(Status::Joining);
     *shared.player.lock().unwrap() = Some(renderer.id.clone());
+    *shared.codec.lock().unwrap() = Some(codec);
     let anew = shared.anew.swap(false, Ordering::Relaxed);
     if anew {
         *shared.broken.lock().unwrap() = None;

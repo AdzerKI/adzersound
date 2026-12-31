@@ -16,6 +16,7 @@ const TRANSPORT: &str = "urn:schemas-upnp-org:service:AVTransport:";
 const RENDERING: &str = "urn:schemas-upnp-org:service:RenderingControl:";
 const CONNECTION: &str = "urn:schemas-upnp-org:service:ConnectionManager:";
 const INSTANCE: &str = "<InstanceID>0</InstanceID>";
+const WAVES: [&str; 4] = ["audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"];
 const MASTER: &str = "<Channel>Master</Channel>";
 
 pub struct Renderer {
@@ -74,13 +75,17 @@ impl Renderer {
             })
         };
         let maker = text(device, "manufacturer").unwrap_or_default();
+        let address = address(authority(location))?;
+        let name = need(device, "friendlyName")?;
+        let plain = name.strip_suffix(&format!("({})", address.ip()));
+        let plain = plain.map(str::trim_end).filter(|plain| !plain.is_empty());
         Ok(Self {
             id: need(device, "UDN")?.to_owned(),
-            name: need(device, "friendlyName")?.to_owned(),
+            name: plain.unwrap_or(name).to_owned(),
             location: location.to_owned(),
             adapter: adapter(maker),
             seen: Instant::now(),
-            address: address(authority(location))?,
+            address,
             transport: service(TRANSPORT)?,
             rendering: service(RENDERING)?,
             connection: service(CONNECTION).ok(),
@@ -96,16 +101,29 @@ impl Renderer {
     }
 
     pub fn codecs(&self, format: Format) -> Vec<Codec> {
-        let flac = || self.flac().map(|_| Codec::Flac);
-        let own = self.adapter.head(format).map(|own| own.codec);
-        let known = own.map_or_else(|| [flac(), Some(Codec::Wav)], |own| [Some(own), None]);
-        known.into_iter().flatten().collect()
+        if let Some(own) = self.adapter.head(format) {
+            return vec![own.codec];
+        }
+        let wave = self.named(&WAVES).is_some();
+        match self.flac() {
+            Some(_) if wave => vec![Codec::Wav, Codec::Flac],
+            Some(_) => vec![Codec::Flac, Codec::Wav],
+            None => vec![Codec::Wav],
+        }
     }
 
     fn flac(&self) -> Option<&'static str> {
+        self.named(&flac::MIMES)
+    }
+
+    fn named(&self, mimes: &[&'static str]) -> Option<&'static str> {
         let known = self.kinds().ok()?;
         let known = |mime: &&str| known.iter().any(|kind| kind == mime);
-        flac::MIMES.into_iter().find(known)
+        mimes.iter().copied().find(known)
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.idle(None).unwrap_or(false)
     }
 
     fn kinds(&self) -> Result<Vec<String>> {
@@ -368,12 +386,12 @@ mod tests {
     }
 
     #[test]
-    fn flac_fits_only_equipment_that_names_it_and_goes_by_that_name() {
+    fn wave_goes_first_unless_equipment_names_only_flac() {
         let format = Format::new(96_000, 24);
         for (sink, codecs, mime) in [
             (
                 "http-get:*:audio/wav:*,http-get:*:audio/flac:*",
-                &[Codec::Flac, Codec::Wav][..],
+                &[Codec::Wav, Codec::Flac][..],
                 "audio/flac",
             ),
             (
@@ -471,6 +489,20 @@ mod tests {
             );
             assert_eq!(found.transport.url, expected);
             assert_eq!(found.rendering.kind, format!("{RENDERING}2"));
+        }
+    }
+
+    #[test]
+    fn name_goes_without_own_address_at_its_end() {
+        for (named, shown) in [
+            ("Зал (телевизор)(10.0.0.2)", "Зал (телевизор)"),
+            ("Зал (10.0.0.2)", "Зал"),
+            ("Зал (10.0.0.3)", "Зал (10.0.0.3)"),
+            ("(10.0.0.2)", "(10.0.0.2)"),
+        ] {
+            let page = description("", "/").replace("Зал &amp; кухня", named);
+            let found = Renderer::parse("http://10.0.0.2/all.xml", &page).unwrap();
+            assert_eq!(found.name, shown);
         }
     }
 

@@ -220,7 +220,7 @@ impl Panel {
         let steps = text.steps.into_iter().zip(STEPS);
         let steps: Vec<_> = steps
             .map(|(name, step)| {
-                let label = format!("{name} — {}", text.sound(step, None));
+                let label = format!("{name} — {}", text.sound(step));
                 check(&label, Choice::Quality(step))
             })
             .collect();
@@ -433,7 +433,10 @@ impl Panel {
         let name = receiver.map(|receiver| receiver.name).unwrap_or_default();
         let text = match status {
             Status::Joining => text.joining.replace(NAME, &name),
-            Status::Playing(lag) => format!("{name}: {}", text.sound(format, lag)),
+            Status::Playing(lag) => {
+                let stream = text.stream(self.shared.codec(), format, lag);
+                format!("{name}: {stream}")
+            }
             _ if !on => text.local.to_owned(),
             Status::Quiet => text.joining.replace(NAME, &name),
             Status::Unset => text.choose.to_owned(),
