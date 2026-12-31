@@ -35,7 +35,7 @@ pub static LANGUAGES: [Text; 2] = [
         about: [
             "Sound delay. The smaller the value, the faster the response, but the less stable the sound.\nThe best setting is the smallest value without breaks in the sound.",
             "Step by which the delay grows automatically when the sound is unstable (breaks up).",
-            "Time after the start of the sound when the program shortens the delay to the value of delay.\nUntil then the receiver uses its own, longer delay. With a value that is too small the sound may vanish.",
+            "Time after the start of the sound when the program shortens the delay to the smallest one.\nUntil then the receiver uses its own, longer delay. With a value that is too small the sound may vanish.",
             "Longest time between two breaks in the sound at which the delay grows automatically.\nThe bigger the value, the rarer the breaks that make the delay grow.",
             "Time after a break in the sound during which new breaks do not count.\nThe smaller the value, the sooner the delay grows.",
             "Step of + and − in the Delay menu.",
@@ -103,7 +103,7 @@ pub static LANGUAGES: [Text; 2] = [
         about: [
             "Задержка звука. Чем значение меньше, тем быстрее отклик, но и тем нестабильнее работа.\nСамая лучшая настройка — минимальное значение параметра без прерываний звука.",
             "Шаг автоматического увеличения задержки при нестабильной работе (прерываниях звука).",
-            "Время после начала звука, через которое программа уменьшает задержку до значения delay.\nДо этого ресивер использует свою, большую задержку. При слишком маленьком значении звук может пропасть.",
+            "Время после начала звука, через которое программа уменьшает задержку до наименьшей.\nДо этого ресивер использует свою, большую задержку. При слишком маленьком значении звук может пропасть.",
             "Наибольшее время между двумя прерываниями звука, при котором задержка увеличивается автоматически.\nЧем значение больше, тем более редкие прерывания увеличивают задержку.",
             "Время после прерывания звука, в течение которого новые прерывания не учитываются.\nЧем значение меньше, тем раньше увеличится задержка.",
             "Шаг изменения задержки кнопками «+» и «−» в меню «Задержка».",

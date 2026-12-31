@@ -280,11 +280,10 @@ fn follow(
     let start = renderer.adapter.reserve(tape.format, &measured);
     let start = start.map(seconds);
     let extra = settings::EXTRA.own(&link, tape.format).map(seconds);
-    let expected = start.filter(|_| !anew);
     let broken = *shared.broken.lock().unwrap();
     let tuning = parameters::current();
     let rules = tuning.rules(renderer.adapter, tape.format);
-    let mut control = Control::new(rules, expected, extra, broken);
+    let mut control = Control::new(rules, start, extra, broken);
     let ahead = control.ahead();
     tape.lead(ahead);
     if let Some(goal) = control.goal() {
@@ -297,7 +296,7 @@ fn follow(
     let keep = |control: &mut Control| {
         *shared.broken.lock().unwrap() = control.broken();
         match control.learned() {
-            Some(Lesson::Start(lag)) if anew || start.is_none_or(|start| lag < start) => {
+            Some(Lesson::Start(lag)) if start.is_none_or(|start| lag < start) => {
                 settings::START.keep(&link, tape.format, lag)
             }
             Some(Lesson::Extra(extra)) => settings::EXTRA.keep(&link, tape.format, extra),

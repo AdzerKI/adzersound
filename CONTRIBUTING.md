@@ -26,8 +26,8 @@ After a break the sound resumes by itself only on brands with an adapter. An ada
 
 Defaults of a brand:
 
-- `delay`: the starting delay by bit depth; a quality without it is never cut, as the brand loses the sound after a cut
-- `settle`: the time from the start or a break to the cut to `delay`; without it the stream opens with silence sent at once, and the sound follows with this delay from the start
+- `delay`: the starting delay by bit depth; a quality without it is cut to the smallest delay the receiver ever started it with plus `rise`, as the brand loses the sound below that
+- `settle`: the time from the start or a break to the cut; without it the stream opens with silence sent at once, and the sound follows with this delay from the start
 - `rise`: what a repeated break adds to the delay, by bit depth
 
 The names, units and limits of the parameters are `LIMITS` in [`src/parameters.rs`](src/parameters.rs).

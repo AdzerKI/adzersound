@@ -38,6 +38,7 @@ pub enum Lesson {
 pub struct Control {
     rules: Rules,
     start: Option<f64>,
+    ahead: f64,
     uncut: Option<f64>,
     extra: f64,
     drift: f64,
@@ -63,14 +64,15 @@ impl Control {
         Self {
             rules,
             start,
-            uncut: rules.least.xor(ready),
+            ahead: rules.least.map_or(own, |_| 0.0),
+            uncut: None,
             extra: own,
             drift: 0.0,
             goal: ready.map(|least| least + own),
             lesson: None,
             begun: None,
             broken,
-            lowered: extra.is_none() && rules.least.is_some(),
+            lowered: extra.is_none(),
             tried: None,
             moved: None,
             seen: VecDeque::new(),
@@ -103,7 +105,7 @@ impl Control {
     }
 
     pub fn ahead(&self) -> f64 {
-        self.rules.least.map_or(self.extra, |_| 0.0)
+        self.ahead
     }
 
     pub fn goal(&self) -> Option<f64> {
@@ -127,7 +129,7 @@ impl Control {
     }
 
     pub fn observe(&mut self, lag: f64, now: Instant) -> Step {
-        if self.begun.is_none() && self.uncut.is_none() && std::mem::take(&mut self.lowered) {
+        if self.begun.is_none() && self.goal.is_some() && std::mem::take(&mut self.lowered) {
             self.tried = Some(now);
         }
         let begun = *self.begun.get_or_insert(now);
@@ -144,32 +146,22 @@ impl Control {
         let lag = self.median();
         let least = self.uncut.take_if(|_| now - begun > self.rules.early);
         let (goal, reach) = match (self.goal, least) {
-            (goal, Some(mut least)) => {
-                if goal.is_none() {
-                    self.lesson = Some(Lesson::Start(lag));
-                    least = least.min(lag);
-                    self.rules.least = Some(least);
-                }
-                (least + self.extra, NEAR)
-            }
-            (None, None) => {
-                let own = lag - self.ahead();
+            (None, _) => {
+                let own = lag - self.ahead;
                 self.lesson = Some(Lesson::Start(own));
-                let known = self.start.filter(|&start| usual(own, start));
-                let held = known.map_or(own, |start| start.min(own));
-                let goal = self.uncut.map_or(held + self.extra, |_| own);
-                (goal, self.slack(goal))
+                let known = self.start.map(|start| start + self.rules.rise);
+                let least = self.rules.least.or(known).unwrap_or(own).min(own);
+                self.lowered &= own - least > NEAR;
+                (self.rules.least, self.uncut) = (Some(least), Some(least));
+                (lag, NEAR)
             }
+            (Some(_), Some(least)) => (least + self.extra, NEAR),
             (Some(_), None) if self.uncut.is_some() => (lag, NEAR),
-            (Some(goal), None) if lag - goal <= self.slack(goal) => (goal, self.slack(goal)),
+            (Some(goal), None) if lag - goal <= SLACK => (goal, SLACK),
             (Some(goal), None) => {
-                let raised = self.raise(goal, now);
-                if self.rules.least.is_some() {
-                    (self.uncut, self.begun, self.lowered) = (self.rules.least, Some(now), true);
-                    (lag, NEAR)
-                } else {
-                    (raised, NEAR)
-                }
+                self.raise(goal, now);
+                (self.uncut, self.begun, self.lowered) = (self.rules.least, Some(now), true);
+                (lag, NEAR)
             }
         };
         self.goal = Some(goal);
@@ -189,15 +181,7 @@ impl Control {
         let fast = self.rules.early.is_zero() && self.uncut.is_none();
         let goal = self.goal.filter(|_| fast);
         let mut last = self.seen.iter().rev().take(SURE);
-        goal.is_some_and(|goal| last.all(|&lag| lag - goal > self.slack(goal)))
-    }
-
-    fn slack(&self, goal: f64) -> f64 {
-        if self.rules.early.is_zero() {
-            SLACK
-        } else {
-            slack(goal)
-        }
+        goal.is_some_and(|goal| last.all(|&lag| lag - goal > SLACK))
     }
 
     fn slowdown(&mut self, excess: f64) -> f64 {
@@ -236,11 +220,7 @@ impl Control {
 }
 
 pub fn usual(lag: f64, known: f64) -> bool {
-    lag - known <= slack(known)
-}
-
-fn slack(goal: f64) -> f64 {
-    (goal * SHARE).max(SLACK)
+    lag - known <= (known * SHARE).max(SLACK)
 }
 
 #[cfg(test)]
@@ -351,6 +331,26 @@ mod tests {
     }
 
     #[test]
+    fn reserve_above_least_known_one_and_rise_goes_down_once_receiver_settles() {
+        for (known, own, extra, cut) in [
+            (Some(2.0), 4.1, 0.0, Some(1.9)),
+            (Some(2.0), 4.1, RISE, Some(1.9)),
+            (Some(2.0), 2.1, 0.0, None),
+            (None, 4.1, 0.0, None),
+        ] {
+            let mut stream = Stream::known(known, extra, None);
+            assert_eq!(stream.control.ahead(), extra);
+            let lag = own + extra;
+            assert_eq!(stream.shift(lag, EARLY), None);
+            assert_eq!(stream.shift(lag, BEAT * 3), cut);
+            let kept = lag - cut.unwrap_or(0.0);
+            assert_eq!(stream.shift(kept, STEADY * 2), None);
+            assert_eq!(stream.shift(kept + 0.8, EARLY), None);
+            assert_eq!(stream.shift(kept + 0.8, BEAT * 7), Some(0.8));
+        }
+    }
+
+    #[test]
     fn filled_stream_starts_at_goal_and_first_break_of_unknown_quality_adds_to_it() {
         for (extra, cut, lesson) in [
             (None, 0.8, Some(Lesson::Extra(RISE))),
@@ -399,10 +399,10 @@ mod tests {
             let mut stream = Stream::new(0.0, None);
             assert_eq!(stream.shift(0.6, EARLY * 2), None);
             stream.control.learned();
-            assert_eq!(stream.shift(1.4, BEAT * 7), Some(0.8));
+            assert_eq!(stream.shift(1.4, EARLY * 2), Some(0.8));
             assert_eq!(stream.control.learned(), None);
             assert_eq!(stream.shift(0.6, calm), None);
-            assert_eq!(stream.shift(1.4, BEAT * 7), Some(back));
+            assert_eq!(stream.shift(1.4, EARLY * 2), Some(back));
             assert_eq!(stream.control.learned(), lesson);
         }
     }
@@ -506,14 +506,14 @@ mod tests {
 
     #[test]
     fn clocks_apart_never_move_reserve_away_nor_look_like_break() {
-        for (start, lag, drift) in [
-            (None, 0.6, 0.0005),
-            (None, 0.6, -0.0005),
-            (Some(0.6), 0.85, 0.0005),
+        for (start, lag, drift, kept) in [
+            (None, 0.6, 0.0005, 0.6),
+            (None, 0.6, -0.0005, 0.6),
+            (Some(0.6), 0.85, 0.0005, 0.8),
         ] {
             let mut stream = Stream::known(start, 0.0, None);
             let (settled, most) = stream.run(lag, drift, STEADY * 6);
-            assert!((settled - 0.6).abs() < 0.01, "{settled}");
+            assert!((settled - kept).abs() < 0.01, "{settled}");
             assert!(most < lag + NEAR, "{most}");
             assert_eq!(stream.control.broken(), None);
         }

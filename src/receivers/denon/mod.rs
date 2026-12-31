@@ -42,7 +42,8 @@ impl Adapter for Denon {
         let scaled = |(other, reserve): &(Format, u32)| {
             (*reserve as f64 * other.bytes() as f64 / format.bytes() as f64) as u32
         };
-        known(format, measured).or_else(|| measured.iter().map(scaled).max())
+        let alike = measured.iter().filter(|(it, _)| it.bits == format.bits);
+        known(format, measured).or_else(|| alike.map(scaled).max())
     }
 }
 
@@ -94,15 +95,15 @@ mod tests {
     }
 
     #[test]
-    fn unmeasured_quality_takes_largest_reserve_in_bytes() {
+    fn unmeasured_quality_takes_largest_reserve_in_bytes_of_same_depth() {
         let (finest, usual) = (Format::new(192_000, 24), Format::new(48_000, 24));
-        let middle = Format::new(96_000, 24);
-        let measured = [(finest, 500), (usual, 2400)];
+        let (middle, light) = (Format::new(96_000, 24), Format::new(48_000, 16));
+        let measured = [(finest, 500), (usual, 2400), (light, 9000)];
         for (maker, format, known, expected) in [
             ("denon", finest, &measured[..], Some(500)),
             ("marantz", middle, &measured[..], Some(1200)),
             ("denon", usual, &measured[..1], Some(2000)),
-            ("denon", usual, &[], None),
+            ("denon", usual, &measured[2..], None),
         ] {
             assert_eq!(adapter(maker).reserve(format, known), expected);
         }
