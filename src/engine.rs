@@ -42,6 +42,7 @@ pub struct Shared {
     claim: Mutex<Option<(String, Instant)>>,
     broken: Mutex<Option<Instant>>,
     chosen: AtomicBool,
+    released: Mutex<Option<bool>>,
     anew: AtomicBool,
     leaving: AtomicBool,
     steps: AtomicI32,
@@ -51,6 +52,24 @@ pub struct Shared {
 impl Shared {
     pub fn choose(&self) {
         self.chosen.store(true, Ordering::Relaxed);
+    }
+
+    pub fn release(&self) {
+        self.choose();
+        *self.claim.lock().unwrap() = None;
+        *self.released.lock().unwrap() = Some(true);
+    }
+
+    pub fn on_cable(&self) -> bool {
+        let mut released = self.released.lock().unwrap();
+        let on = endpoint::on_cable();
+        *released = released.filter(|was| *was || !on).map(|_| on);
+        on && released.is_none()
+    }
+
+    fn directed(&self) -> bool {
+        let free = || self.released.lock().unwrap().is_none();
+        self.on_cable() || free() && capture::sounding().unwrap_or(false)
     }
 
     pub fn retune(&self) {
@@ -97,6 +116,7 @@ impl Shared {
     }
 
     pub fn claim(&self, receiver: &str) {
+        *self.released.lock().unwrap() = None;
         *self.claim.lock().unwrap() = Some((receiver.to_owned(), Instant::now()));
     }
 
@@ -125,7 +145,7 @@ pub fn run(shared: &Shared, found: &Found) -> Result<()> {
     loop {
         back = back.filter(|limit| Instant::now() < *limit);
         if back.is_some()
-            && directed()
+            && shared.directed()
             && let Some(receiver) = settings::receiver()
             && found.pick(&receiver.id).is_some()
         {
@@ -163,7 +183,7 @@ fn step(shared: &Shared, found: &Found) -> Status {
     };
     if !shared.claimed(&receiver.id) {
         shared.anew.store(false, Ordering::Relaxed);
-        let directed = directed();
+        let directed = shared.directed();
         if !directed && (shared.chosen.load(Ordering::Relaxed) || !settings::connect()) {
             return Status::Quiet;
         }
@@ -181,7 +201,8 @@ fn step(shared: &Shared, found: &Found) -> Status {
     let format = settings::format();
     let codec = settings::codec().unwrap_or_else(|| fitting(&renderer, format));
     let outcome = play(&renderer, format, codec, shared, found);
-    let untouched = directed() && settings::receiver().is_some_and(|it| it.id == receiver.id);
+    let same = settings::receiver().is_some_and(|it| it.id == receiver.id);
+    let untouched = same && shared.directed();
     let heard = shared.status() != Status::Joining;
     let unheard = !heard && untouched && !shared.awaits(&receiver.id);
     let status = match outcome {
@@ -300,7 +321,7 @@ fn follow(
         }
         if asked.elapsed() > WATCH {
             let chosen = settings::receiver().filter(|receiver| receiver.id == renderer.id);
-            let wanted = !shared.leaving.load(Ordering::Relaxed) && directed();
+            let wanted = !shared.leaving.load(Ordering::Relaxed) && shared.directed();
             let Some(chosen) = chosen.filter(|_| wanted) else {
                 return renderer.stop();
             };
@@ -404,10 +425,6 @@ fn guard(renderer: &Renderer, tape: &Tape) {
             return tape.deafen();
         }
     }
-}
-
-fn directed() -> bool {
-    endpoint::on_cable() || capture::sounding().unwrap_or(false)
 }
 
 fn seconds(milliseconds: u32) -> f64 {

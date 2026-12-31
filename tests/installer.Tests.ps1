@@ -243,6 +243,17 @@ Describe 'a computer with its own VB-CABLE' {
         Get-Memory Refused | Should -Match '^uuid:none 127\.0\.0\.1 FLAC '
     }
 
+    It 'lets the receiver go when it is chosen again and takes it back with the next choice' {
+        [AdzerSound.Menu]::Open() | Should -BeTrue
+        Enter-Menu 'Living room'
+        Wait-Until { $receiver.State -eq 'STOPPED' } 10
+        Start-Sleep 5
+        $receiver.State | Should -Be 'STOPPED'
+        [AdzerSound.Menu]::Open() | Should -BeTrue
+        Enter-Menu 'Living room'
+        Wait-Until { $receiver.Played -gt 5 }
+    }
+
     It 'adds to the delay from the menu, which stays open' {
         [AdzerSound.Menu]::Open() | Should -BeTrue
         Enter-Menu 'Delay', '+0.1 s', '+0.1 s'

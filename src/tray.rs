@@ -331,12 +331,20 @@ impl Panel {
         true
     }
 
+    fn marked(&self, receiver: &str) -> bool {
+        self.shared.on_cable() && settings::receiver().is_some_and(|it| it.id == receiver)
+    }
+
     fn act(&self, choice: &Choice) -> Result<()> {
         match choice {
             Choice::Output(id) => {
                 self.shared.choose();
                 endpoint::select(id)?;
                 settings::set_output(id)
+            }
+            Choice::Receiver(id) if self.shared.engaged() && self.marked(id) => {
+                self.shared.release();
+                route::to_computer()
             }
             Choice::Receiver(id) => {
                 settings::set_receiver(id)?;
@@ -396,7 +404,7 @@ impl Panel {
     fn refresh(&mut self) -> Result<()> {
         let text = settings::text();
         let mut stale = false;
-        let on = endpoint::on_cable();
+        let on = self.shared.on_cable();
         let receiver = settings::receiver();
         let chosen = receiver.as_ref().map(|it| it.id.as_str());
         let status = self.shared.status_of(chosen);
