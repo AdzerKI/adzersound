@@ -62,10 +62,25 @@ BeforeAll {
         Get-Cable
     }
 
-    function Set-Receiver {
+    function Set-Receiver([string]$place = 'http://127.0.0.1:9/') {
         [Microsoft.Win32.Registry]::SetValue($memory, 'Name', 'Living room')
-        [Microsoft.Win32.Registry]::SetValue($memory, 'Places', [string[]]@('http://127.0.0.1:9/'))
+        [Microsoft.Win32.Registry]::SetValue($memory, 'Places', [string[]]@($place))
         New-ItemProperty $settings Receiver -Value 'uuid:none' -Force
+    }
+
+    function Connect-Receiver([string]$refused) {
+        if ($receiver) { $receiver.Dispose() }
+        $script:receiver = [AdzerSound.Receiver]::new($refused)
+        Get-Process AdzerSound | Stop-Process -PassThru | Wait-Process
+        Set-Receiver $receiver.Place
+        New-ItemProperty $settings Left -Value ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) -PropertyType QWord -Force
+        Start-Process $program
+        Wait-Until { $receiver.Played -gt 5 }
+    }
+
+    function Get-Memory([string]$name) {
+        $key = Get-Item "$settings\$name" -ErrorAction Ignore
+        $key.Property | ForEach-Object { "$_ = $($key.GetValue($_))" }
     }
 
     function Get-ReceiverName {
@@ -94,6 +109,23 @@ BeforeAll {
         $file.Close()
     }
 
+    function Get-Report([scriptblock]$meanwhile) {
+        New-Tone "$TestDrive\tone.wav"
+        $player = [Media.SoundPlayer]::new("$TestDrive\tone.wav")
+        $player.PlayLooping()
+        $listening = Start-Process $program 'listen 4' -RedirectStandardOutput "$TestDrive\report.txt" -PassThru
+        if ($meanwhile) { & $meanwhile $listening.Handle | Out-Null }
+        $listening.WaitForExit()
+        $player.Stop()
+        Get-Content "$TestDrive\report.txt" -Raw
+    }
+
+    Add-Type -Namespace AdzerSound -Name Processes -MemberDefinition @'
+[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
+[DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
+'@
+
+    . "$PSScriptRoot/receiver.ps1"
     Start-Service Audiosrv
 }
 
@@ -110,14 +142,21 @@ Describe 'a computer without VB-CABLE' {
     }
 
     It 'gives the sound of Windows to the program' {
-        New-Tone "$TestDrive\tone.wav"
-        $player = [Media.SoundPlayer]::new("$TestDrive\tone.wav")
-        $player.PlayLooping()
-        Start-Process $program 'listen 4' -RedirectStandardOutput "$TestDrive\report.txt" -Wait
-        $player.Stop()
-        $report = Get-Content "$TestDrive\report.txt" -Raw
+        $report = Get-Report
         $report -match 'kHz (-?\w+)' | Should -BeTrue
         [double]$Matches[1] | Should -BeGreaterThan -40 -Because $report
+    }
+
+    It 'loses no sound while Windows holds the program' {
+        $report = Get-Report {
+            param($program)
+            Start-Sleep 2
+            [AdzerSound.Processes]::NtSuspendProcess($program)
+            Start-Sleep -Milliseconds 500
+            [AdzerSound.Processes]::NtResumeProcess($program)
+        }
+        $report | Should -Match 'capture was silent for'
+        $report | Should -Not -Match 'gap in the sound'
     }
 
     It 'closes itself and keeps the settings on update' {
@@ -159,6 +198,34 @@ Describe 'a computer with its own VB-CABLE' {
         Wait-Until { Test-Path $settings }
         Set-Receiver
         Wait-Until { (Get-Cable) -contains 'Living room: on' }
+    }
+
+    It 'plays FLAC on a receiver which names it, without a stop' {
+        Connect-Receiver
+        $receiver.Mime | Should -Be 'audio/flac'
+        $receiver.Stops | Should -Be 0
+        Get-Memory Refused | Should -BeNullOrEmpty
+    }
+
+    It 'plays WAV on a receiver which refuses FLAC and remembers it' {
+        Connect-Receiver 'audio/flac'
+        $receiver.Mime | Should -Be 'audio/wav'
+        Get-Memory Refused | Should -Match '^uuid:none 127\.0\.0\.1 FLAC '
+    }
+
+    It 'adds to the delay from the menu, which stays open' {
+        [AdzerSound.Menu]::Open() | Should -BeTrue
+        Enter-Menu 'Delay', '+0.1 s', '+0.1 s'
+        Wait-Until { (Get-Memory Extra) -match '^uuid:none 127\.0\.0\.1 \d+/24 = 200$' } 10
+        Find-Entry '+0.1 s' | Should -Not -BeNullOrEmpty
+    }
+
+    It 'opens its parameters in Notepad from the menu' {
+        Enter-Menu 'Advanced settings…'
+        Wait-Until { Get-Process notepad -ErrorAction Ignore } 10
+        Stop-Process -Name notepad
+        Get-Content "$parameters\AdzerSound.toml" -First 1 | Should -Be '# AdzerSound settings'
+        $receiver.Dispose()
     }
 
     It 'keeps VB-CABLE as it was after removal' {

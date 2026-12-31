@@ -1,0 +1,176 @@
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace AdzerSound {
+    public class Receiver : IDisposable {
+        const double Reserve = 2.5;
+        const string Schemas = "urn:schemas-upnp-org:";
+        static readonly string[] Services = { "AVTransport", "RenderingControl", "ConnectionManager" };
+        readonly HttpListener listener = new HttpListener();
+        readonly HttpClient client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        readonly string refused;
+        readonly object gate = new object();
+        string uri = "";
+        int turn;
+        double got, played;
+
+        public string Place { get; }
+        public string Mime { get; private set; } = "";
+        public string State { get; private set; } = "STOPPED";
+        public int Stops { get; private set; }
+        public double Played { get { lock (gate) return played; } }
+
+        public Receiver(string refused) {
+            this.refused = refused;
+            var free = new TcpListener(IPAddress.Loopback, 0);
+            free.Start();
+            Place = $"http://127.0.0.1:{((IPEndPoint)free.LocalEndpoint).Port}/";
+            free.Stop();
+            listener.Prefixes.Add(Place);
+            listener.Start();
+            new Thread(Listen) { IsBackground = true }.Start();
+        }
+
+        public void Dispose() {
+            Halt();
+            listener.Close();
+        }
+
+        void Listen() {
+            try {
+                while (true) {
+                    var context = listener.GetContext();
+                    var question = new StreamReader(context.Request.InputStream).ReadToEnd();
+                    var action = (context.Request.Headers["SOAPACTION"] ?? "").Trim('"').Split('#');
+                    var answer = Encoding.UTF8.GetBytes(action.Length < 2 ? Describe() : Wrap(action[1], action[0], Act(action[1], question)));
+                    context.Response.ContentType = "text/xml; charset=\"utf-8\"";
+                    context.Response.OutputStream.Write(answer, 0, answer.Length);
+                    context.Response.Close();
+                }
+            } catch (Exception) when (!listener.IsListening) { }
+        }
+
+        static string Describe() {
+            var services = new StringBuilder();
+            foreach (var name in Services)
+                services.Append($"<service><serviceType>{Schemas}service:{name}:1</serviceType><controlURL>/{name}</controlURL></service>");
+            return $"<root xmlns=\"{Schemas}device-1-0\"><device><deviceType>{Schemas}device:MediaRenderer:1</deviceType>"
+                + $"<friendlyName>Living room</friendlyName><UDN>uuid:none</UDN><serviceList>{services}</serviceList></device></root>";
+        }
+
+        static string Wrap(string action, string kind, string body) {
+            return "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>"
+                + $"<u:{action}Response xmlns:u=\"{kind}\">{body}</u:{action}Response></s:Body></s:Envelope>";
+        }
+
+        string Act(string action, string question) {
+            switch (action) {
+                case "GetProtocolInfo": return "<Sink>http-get:*:audio/wav:*,http-get:*:audio/flac:*</Sink>";
+                case "GetVolume": return "<CurrentVolume>10</CurrentVolume>";
+                case "GetMute": return "<CurrentMute>0</CurrentMute>";
+                case "GetTransportInfo": return $"<CurrentTransportState>{State}</CurrentTransportState>";
+                case "GetPositionInfo": return $"<TrackURI>{uri}</TrackURI><RelTime>{TimeSpan.FromSeconds((int)Played):c}</RelTime>";
+                case "SetAVTransportURI":
+                    Halt();
+                    uri = Regex.Match(question, "<CurrentURI>(.*?)</CurrentURI>").Groups[1].Value;
+                    Mime = Regex.Match(question, @"http-get:\*:([^:]+):").Groups[1].Value;
+                    break;
+                case "Play" when Mime != refused:
+                    State = "TRANSITIONING";
+                    var own = turn;
+                    new Thread(() => Read(own)) { IsBackground = true }.Start();
+                    new Thread(() => Play(own)) { IsBackground = true }.Start();
+                    break;
+                case "Stop": Halt(); break;
+            }
+            return "";
+        }
+
+        void Halt() {
+            lock (gate) {
+                turn++;
+                got = played = 0;
+                State = "STOPPED";
+            }
+        }
+
+        void Read(int own) {
+            try {
+                using var stream = client.GetStreamAsync(uri).Result;
+                var part = new byte[4096];
+                stream.ReadExactly(part, 0, 44);
+                double pace = part[0] == 'R'
+                    ? BitConverter.ToInt32(part, 28)
+                    : ((part[18] << 12) | (part[19] << 4) | (part[20] >> 4)) * ((((part[20] & 1) << 4) | (part[21] >> 4)) + 1) / 4;
+                for (int size; own == turn && (size = stream.Read(part, 0, part.Length)) > 0;)
+                    lock (gate) if (own == turn) got += size / pace;
+            } catch (Exception) when (own != turn) { }
+        }
+
+        void Play(int own) {
+            var last = DateTime.UtcNow;
+            while (own == turn) {
+                Thread.Sleep(5);
+                var now = DateTime.UtcNow;
+                lock (gate) {
+                    if (own != turn) return;
+                    if (State == "PLAYING") {
+                        played += (now - last).TotalSeconds;
+                        if (played > got) {
+                            played = got;
+                            State = "TRANSITIONING";
+                            Stops++;
+                        }
+                    } else if (got - played > Reserve) State = "PLAYING";
+                }
+                last = now;
+            }
+        }
+    }
+
+    public static class Menu {
+        const uint Tray = 6002, RightUp = 0x0205, Down = 2, Up = 4;
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr word, IntPtr argument);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void mouse_event(uint action, int x, int y, uint data, UIntPtr extra);
+
+        public static bool Open() {
+            var window = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "tray_icon_app", null);
+            return window != IntPtr.Zero && PostMessage(window, Tray, IntPtr.Zero, (IntPtr)RightUp);
+        }
+
+        public static void Press(double x, double y) {
+            SetCursorPos((int)x, (int)y);
+            Thread.Sleep(200);
+            mouse_event(Down, 0, 0, 0, UIntPtr.Zero);
+            mouse_event(Up, 0, 0, 0, UIntPtr.Zero);
+        }
+    }
+}
+'@
+
+function Find-Entry([string]$name) {
+    $kind = [Windows.Automation.AutomationElement]
+    $scope = [Windows.Automation.TreeScope]
+    $popup = [Windows.Automation.PropertyCondition]::new($kind::ClassNameProperty, '#32768')
+    $entry = [Windows.Automation.PropertyCondition]::new($kind::NameProperty, $name)
+    $kind::RootElement.FindAll($scope::Children, $popup) | ForEach-Object { $_.FindFirst($scope::Descendants, $entry) } | Select-Object -First 1
+}
+
+function Enter-Menu([string[]]$path) {
+    foreach ($name in $path) {
+        Wait-Until { Find-Entry $name } 10
+        $place = (Find-Entry $name).Current.BoundingRectangle
+        [AdzerSound.Menu]::Press($place.X + $place.Width / 2, $place.Y + $place.Height / 2)
+    }
+}

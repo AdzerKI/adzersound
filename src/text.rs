@@ -1,6 +1,7 @@
 use crate::format::{Codec, Format, STEPS};
 use crate::palette::COLOURS;
-use crate::parameters::LIMITS;
+use crate::parameters::{LIMITS, Unit};
+use std::ops::RangeInclusive;
 
 pub static LANGUAGES: [Text; 2] = [
     Text {
@@ -27,19 +28,22 @@ pub static LANGUAGES: [Text; 2] = [
         autostart: "Start with Windows",
         connect: "Connect to the receiver on start",
         parameters: "Advanced settings…",
-        preface: "AdzerSound settings. To change a value, remove # at the start of its line and enter your number, with a decimal point.\nA saved change works at once, a wrong number is ignored.",
-        common: "The whole program and equipment without a section below",
+        preface: "AdzerSound settings\nTo change a number, remove # at the start of its line and type your own, with a decimal point: 1.6\nSave the file: the music stops for a few seconds and goes on with the new number.\nIf the number is wrong, the program uses its usual one.",
+        common: "For all receivers and TVs",
+        own: "these numbers replace the common ones",
+        range: ["from", "to"],
+        day: "days",
         about: [
-            "Starting delay of the sound at 24, 16 and 8 bit, seconds; after breaks the program adds to it by itself",
-            "What a repeated break adds to the delay, seconds",
-            "Time from the start of the stream or a break until the delay is cut to the starting one, seconds",
-            "A break this soon after the last one is a repeated one, seconds",
-            "Breaks this close to each other are counted as one, seconds",
-            "A step of + and − in the Delay menu, seconds",
-            "Silence at the start of the stream for the equipment to fill its memory, seconds",
-            "How long to wait for a chosen receiver that is offline, seconds",
-            "A receiver without an answer for longer is offline, seconds",
-            "A receiver without an answer for longer leaves the menu, days",
+            "Sound delay. With a short one the speakers follow pause and seek at once,\nwith a long one the music breaks up less often.",
+            "How much the program adds to the delay when the music keeps breaking up.\nA bigger number ends the breaks sooner, a smaller one keeps the delay shorter.",
+            "How soon after the music starts the program shortens the delay to the number above.\nUntil then the receiver plays with its own, longer one. If the number is too small, the sound may vanish.",
+            "The delay grows when the music breaks up twice within this time.\nWith a bigger number rare breaks are enough, with a smaller one only frequent ones count.",
+            "Several breaks in a row within this time count as one.\nWith a smaller number the delay grows sooner, with a bigger one the music breaks up a few more times first.",
+            "How much + and − in the Delay menu change the delay.",
+            "Silence before the music while the TV gets ready to play. With a bigger number the music starts later.\nIncrease it if the music breaks up right at the start. The program raises a number that is too small.",
+            "How long to wait for the chosen receiver if it is off. Turn it on within this time and the music plays on it,\nlater you may have to choose it in the menu again.\nWith a big number the music may also start on a TV you turned on to watch a film.",
+            "How soon a receiver that is gone gets the offline mark in the menu.\nWith a small number a working receiver may get it too if it answers late.",
+            "How soon a receiver that is gone leaves the menu.\nWhen it is back, the program finds the delay for it anew.",
         ],
         exit: "Exit",
         leave: "Close AdzerSound?",
@@ -93,19 +97,22 @@ pub static LANGUAGES: [Text; 2] = [
         autostart: "Запускать с Windows",
         connect: "Подключать ресивер при запуске",
         parameters: "Расширенные настройки…",
-        preface: "Настройки AdzerSound. Чтобы изменить значение, уберите # в начале строки и впишите своё число, дробное — с точкой.\nСохранённое действует сразу, неверное число программа не берёт.",
-        common: "Вся программа и оборудование без своего раздела ниже",
+        preface: "Настройки AdzerSound\nЧтобы изменить число, уберите # в начале его строки и впишите своё, дробное через точку: 1.6\nСохраните файл: музыка прервётся на несколько секунд и пойдёт уже с новым числом.\nЕсли в числе ошибка, программа возьмёт обычное.",
+        common: "Для всех ресиверов и телевизоров",
+        own: "эти числа действуют вместо общих",
+        range: ["от", "до"],
+        day: "дней",
         about: [
-            "Начальная задержка звука на 24, 16 и 8 бит, секунды; после прерываний программа прибавляет к ней сама",
-            "Прибавка к задержке после повторного прерывания, секунды",
-            "Срок от начала потока или прерывания до снижения задержки к начальной, секунды",
-            "Прерывание в этот срок после прежнего — повторное, секунды",
-            "Прерывания в этот срок друг от друга считаются одним, секунды",
-            "Шаг «+» и «−» в меню «Задержка», секунды",
-            "Тишина в начале потока, из неё оборудование набирает запас звука, секунды",
-            "Сколько ждать выбранный ресивер, который не в сети, секунды",
-            "Ресивер без ответа дольше этого срока — «не в сети», секунды",
-            "Ресивер без ответа дольше этого срока уходит из меню, дни",
+            "Задержка звука. С маленькой колонки сразу слушаются паузы и перемотки,\nс большой музыка реже прерывается.",
+            "Сколько программа прибавит к задержке, если музыка прерывается снова и снова.\nС большим числом прерывания закончатся раньше, с маленьким задержка вырастет меньше.",
+            "Через сколько после начала музыки программа уменьшит задержку до числа выше.\nДо этого ресивер играет со своей, большей. Если число слишком маленькое, звук может пропасть.",
+            "Задержка вырастет, если за это время музыка прервётся дважды.\nС большим числом хватит и редких прерываний, с маленьким нужны частые.",
+            "Несколько прерываний подряд за это время считаются одним.\nС маленьким числом задержка вырастет раньше, с большим музыка сначала прервётся ещё несколько раз.",
+            "На сколько меняют задержку «+» и «−» в меню «Задержка».",
+            "Тишина перед музыкой, пока телевизор готовится играть. С большим числом музыка начнётся позже.\nУвеличьте, если музыка прерывается в самом начале. Слишком маленькое число программа увеличит сама.",
+            "Сколько ждать выбранный ресивер, если он выключен. Включите его за это время, и музыка пойдёт на него сама,\nпозже его, возможно, придётся выбрать в меню ещё раз.\nС большим числом музыка может заиграть и на телевизоре, который включили посмотреть фильм.",
+            "Через сколько пропавший ресивер получит в меню отметку «не в сети».\nС маленьким числом её может получить и включённый, если он ответит не сразу.",
+            "Через сколько пропавший ресивер исчезнет из меню.\nКогда он вернётся, программа подберёт для него задержку заново.",
         ],
         exit: "Выход",
         leave: "Закрыть AdzerSound?",
@@ -149,6 +156,9 @@ pub struct Text {
     pub parameters: &'static str,
     pub preface: &'static str,
     pub common: &'static str,
+    pub own: &'static str,
+    range: [&'static str; 2],
+    day: &'static str,
     pub about: [&'static str; LIMITS.len()],
     pub exit: &'static str,
     pub leave: &'static str,
@@ -182,6 +192,15 @@ impl Text {
     pub fn step(&self, value: f64) -> String {
         let number = format!("{value:+}").replace('-', "−");
         format!("{} {}", self.number(&number), self.second)
+    }
+
+    pub fn limits(&self, unit: Unit, range: &RangeInclusive<f64>) -> String {
+        let [from, to] = self.range;
+        let unit = match unit {
+            Unit::Second => self.second,
+            Unit::Day => self.day,
+        };
+        format!("{from} {} {to} {} {unit}", range.start(), range.end())
     }
 
     pub fn sound(&self, format: Format) -> String {

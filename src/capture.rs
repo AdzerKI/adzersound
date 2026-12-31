@@ -18,7 +18,7 @@ use wasapi::{
 const WAKE_MS: u32 = 50;
 const LOOK: Duration = Duration::from_millis(100);
 const HOLE: Duration = Duration::from_millis(60);
-const BUFFER_HNS: i64 = 2_000_000;
+const BUFFER_HNS: i64 = 10_000_000;
 const TICK_NS: u64 = 100;
 const SILENT: BufferFlags = BufferFlags {
     data_discontinuity: false,

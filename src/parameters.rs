@@ -4,7 +4,7 @@ use crate::lag::Rules;
 use crate::receivers::{ADAPTERS, Adapter};
 use crate::text::Text;
 use serde::{Deserialize, Deserializer};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::process::Command;
@@ -14,22 +14,23 @@ use std::{env, fs};
 use toml::{Table, Value};
 
 pub const COMMON: &str = "common";
-pub const LIMITS: [(&str, RangeInclusive<f64>); 10] = [
-    ("delay", 0.1..=5.0),
-    ("rise", 0.0..=2.0),
-    ("settle", 1.0..=120.0),
-    ("repeat", 0.0..=86_400.0),
-    ("same", 1.0..=60.0),
-    ("step", 0.05..=1.0),
-    ("silence", 1.0..=10.0),
-    ("wait", 10.0..=3600.0),
-    ("offline", 90.0..=3600.0),
-    ("forget", 1.0..=3650.0),
+pub const LIMITS: [(&str, Unit, RangeInclusive<f64>); 10] = [
+    ("delay", Unit::Second, 0.1..=5.0),
+    ("rise", Unit::Second, 0.0..=2.0),
+    ("settle", Unit::Second, 1.0..=120.0),
+    ("repeat", Unit::Second, 0.0..=86_400.0),
+    ("same", Unit::Second, 1.0..=60.0),
+    ("step", Unit::Second, 0.05..=1.0),
+    ("silence", Unit::Second, 1.0..=10.0),
+    ("wait", Unit::Second, 10.0..=3600.0),
+    ("offline", Unit::Second, 90.0..=3600.0),
+    ("forget", Unit::Day, 1.0..=3650.0),
 ];
 const PROFILE: &str = "APPDATA";
 const FOLDER: &str = "AdzerSound";
 const FILE: &str = "AdzerSound.toml";
 const EDITOR: &str = "notepad.exe";
+const REMARK: &str = "  # ";
 const DAY: f64 = 24.0 * 3600.0;
 
 static USUAL: LazyLock<Value> = LazyLock::new(|| {
@@ -39,6 +40,12 @@ static USUAL: LazyLock<Value> = LazyLock::new(|| {
 });
 
 type Stamp = (SystemTime, u64);
+
+#[derive(Clone, Copy)]
+pub enum Unit {
+    Second,
+    Day,
+}
 
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Parameters {
@@ -144,18 +151,30 @@ fn stamp() -> Option<Stamp> {
 }
 
 fn page(text: &Text) -> String {
-    let mut lines: Vec<String> = text.preface.lines().map(|it| format!("# {it}")).collect();
+    let remark = |text: &'static str| text.lines().map(|line| format!("# {line}"));
+    let mut lines: Vec<String> = remark(text.preface).collect();
+    let mut told = BTreeSet::new();
     for (name, section) in USUAL.as_table().into_iter().flatten() {
         let adapter = ADAPTERS.iter().find(|adapter| adapter.section() == name);
-        let owner = adapter.map_or(text.common.to_owned(), |it| it.makers().join(", "));
+        let owner = adapter.map_or(text.common.to_owned(), |it| {
+            format!("{}: {}", it.makers().join(", "), text.own)
+        });
         lines.extend([String::new(), format!("# {owner}"), format!("[{name}]")]);
         for (key, value) in section.as_table().into_iter().flatten() {
-            let known = LIMITS.iter().zip(text.about);
-            for ((_, range), about) in known.filter(|((name, _), _)| name == key) {
-                let (from, to) = (range.start(), range.end());
-                lines.extend([String::new(), format!("# {about}: {from}–{to}")]);
+            let mut known = LIMITS.iter().zip(text.about);
+            let Some(((_, unit, range), about)) = known.find(|((name, ..), _)| name == key) else {
+                continue;
+            };
+            lines.push(String::new());
+            if told.insert(key) {
+                lines.extend(remark(about));
             }
-            lines.extend(leaves(key, value).map(|(key, value)| format!("# {key} = {value}")));
+            let limits = text.limits(*unit, range);
+            lines.extend(leaves(key, value).map(|(key, value)| {
+                let bits = key.split_once('.').and_then(|(_, bits)| bits.parse().ok());
+                let bits = bits.map(|bits| text.bits(bits) + ", ").unwrap_or_default();
+                format!("# {key} = {value}{REMARK}{bits}{limits}")
+            }));
         }
     }
     lines.join("\r\n") + "\r\n"
@@ -202,8 +221,8 @@ fn blend(usual: &Value, own: Option<&Value>, range: &RangeInclusive<f64>) -> Val
         return own.unwrap_or(usual).clone();
     };
     let parts = parts.iter().map(|(key, usual)| {
-        let known = LIMITS.iter().find(|(name, _)| name == key);
-        let range = known.map_or(range, |(_, range)| range);
+        let known = LIMITS.iter().find(|(name, ..)| name == key);
+        let range = known.map_or(range, |(.., range)| range);
         let own = own.and_then(|own| own.get(key));
         (key.clone(), blend(usual, own, range))
     });
@@ -299,7 +318,8 @@ mod tests {
             let known: Vec<_> = known.flat_map(|(key, value)| leaves(key, value)).collect();
             assert_eq!(shown.len(), known.len());
             for (line, (key, value)) in shown.iter().zip(known) {
-                assert_eq!(*line, format!("{key} = {value}"));
+                let (line, _) = line.split_once(REMARK).unwrap();
+                assert_eq!(line, format!("{key} = {value}"));
             }
         }
     }
@@ -312,7 +332,7 @@ mod tests {
             .values()
             .flat_map(|section| section.as_table().unwrap())
         {
-            let (_, range) = LIMITS.iter().find(|(name, _)| name == key).unwrap();
+            let (.., range) = LIMITS.iter().find(|(name, ..)| name == key).unwrap();
             assert!(
                 leaves(key, value).all(|(_, value)| range.contains(&value)),
                 "{key}"

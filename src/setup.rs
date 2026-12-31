@@ -27,8 +27,9 @@ pub fn install(package: &Path) -> Result<()> {
 pub fn remove() -> Result<()> {
     route::to_computer()?;
     if settings::own_cable() {
-        let remover = LOCAL_MACHINE.open(ENTRY)?.get_string(REMOVER)?;
-        drive(Path::new(&remover), "-u", false)?;
+        if let Ok(entry) = LOCAL_MACHINE.open(ENTRY) {
+            drive(Path::new(&entry.get_string(REMOVER)?), "-u", false)?;
+        }
     } else if endpoint::installed()? {
         endpoint::arrange(true)?;
         endpoint::label(endpoint::MAKER_LABEL)?;
