@@ -1,10 +1,10 @@
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System;
 using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -21,6 +21,7 @@ namespace AdzerSound {
         string uri = "";
         int turn;
         double got, played;
+        volatile bool closed;
 
         public string Place { get; }
         public string Mime { get; private set; } = "";
@@ -40,6 +41,7 @@ namespace AdzerSound {
         }
 
         public void Dispose() {
+            closed = true;
             Halt();
             listener.Close();
         }
@@ -55,7 +57,7 @@ namespace AdzerSound {
                     context.Response.OutputStream.Write(answer, 0, answer.Length);
                     context.Response.Close();
                 }
-            } catch (Exception) when (!listener.IsListening) { }
+            } catch (Exception) when (closed) { }
         }
 
         static string Describe() {
@@ -112,7 +114,7 @@ namespace AdzerSound {
                     : ((part[18] << 12) | (part[19] << 4) | (part[20] >> 4)) * ((((part[20] & 1) << 4) | (part[21] >> 4)) + 1) / 4;
                 for (int size; own == turn && (size = stream.Read(part, 0, part.Length)) > 0;)
                     lock (gate) if (own == turn) got += size / pace;
-            } catch (Exception) when (own != turn) { }
+            } catch (Exception) { }
         }
 
         void Play(int own) {
@@ -137,40 +139,63 @@ namespace AdzerSound {
     }
 
     public static class Menu {
-        const uint Tray = 6002, RightUp = 0x0205, Down = 2, Up = 4;
-        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-        static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
-        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr word, IntPtr argument);
-        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
-        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void mouse_event(uint action, int x, int y, uint data, UIntPtr extra);
+        const uint Tray = 6002, RightUp = 0x0205, Down = 2, Up = 4, Handle = 0x01E1, ByPosition = 0x0400;
+        const int LongerThanMenuShowDelay = 700;
+        [StructLayout(LayoutKind.Sequential)] struct Sides { public int Left, Top, Right, Bottom; }
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int length);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuString(IntPtr menu, uint row, StringBuilder text, int length, uint way);
+        [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
+        [DllImport("user32.dll")] static extern bool GetMenuItemRect(IntPtr window, IntPtr menu, uint row, out Sides sides);
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr word, IntPtr argument);
+        [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr word, IntPtr argument);
+        [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32.dll")] static extern void mouse_event(uint action, int x, int y, uint data, UIntPtr extra);
+
+        static IntPtr Icon() {
+            return FindWindowEx(IntPtr.Zero, IntPtr.Zero, "tray_icon_app", null);
+        }
+
+        static bool Find(string name, out Sides sides) {
+            for (var popup = IntPtr.Zero; (popup = FindWindowEx(IntPtr.Zero, popup, "#32768", null)) != IntPtr.Zero;) {
+                var menu = SendMessage(popup, Handle, IntPtr.Zero, IntPtr.Zero);
+                for (uint row = 0; row < GetMenuItemCount(menu); row++) {
+                    var text = new StringBuilder(256);
+                    GetMenuString(menu, row, text, text.Capacity, ByPosition);
+                    if (text.ToString() == name) return GetMenuItemRect(IntPtr.Zero, menu, row, out sides);
+                }
+            }
+            sides = default;
+            return false;
+        }
+
+        public static string Status() {
+            var text = new StringBuilder(256);
+            GetWindowText(Icon(), text, text.Capacity);
+            return text.ToString();
+        }
 
         public static bool Open() {
-            var window = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "tray_icon_app", null);
+            var window = Icon();
             return window != IntPtr.Zero && PostMessage(window, Tray, IntPtr.Zero, (IntPtr)RightUp);
         }
 
-        public static void Press(double x, double y) {
-            SetCursorPos((int)x, (int)y);
-            Thread.Sleep(200);
+        public static bool Shows(string name) {
+            return Find(name, out _);
+        }
+
+        public static bool Press(string name) {
+            if (!Find(name, out var sides)) return false;
+            SetCursorPos((sides.Left + sides.Right) / 2, (sides.Top + sides.Bottom) / 2);
+            Thread.Sleep(LongerThanMenuShowDelay);
             mouse_event(Down, 0, 0, 0, UIntPtr.Zero);
             mouse_event(Up, 0, 0, 0, UIntPtr.Zero);
+            return true;
         }
     }
 }
 '@
 
-function Find-Entry([string]$name) {
-    $kind = [Windows.Automation.AutomationElement]
-    $scope = [Windows.Automation.TreeScope]
-    $popup = [Windows.Automation.PropertyCondition]::new($kind::ClassNameProperty, '#32768')
-    $entry = [Windows.Automation.PropertyCondition]::new($kind::NameProperty, $name)
-    $kind::RootElement.FindAll($scope::Children, $popup) | ForEach-Object { $_.FindFirst($scope::Descendants, $entry) } | Select-Object -First 1
-}
-
 function Enter-Menu([string[]]$path) {
-    foreach ($name in $path) {
-        Wait-Until { Find-Entry $name } 10
-        $place = (Find-Entry $name).Current.BoundingRectangle
-        [AdzerSound.Menu]::Press($place.X + $place.Width / 2, $place.Y + $place.Height / 2)
-    }
+    foreach ($name in $path) { Wait-Until { [AdzerSound.Menu]::Press($name) } 10 }
 }

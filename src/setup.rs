@@ -15,7 +15,8 @@ const PAUSE: Duration = Duration::from_millis(500);
 pub fn install(package: &Path) -> Result<()> {
     if !endpoint::installed()? {
         let output = endpoint::current();
-        drive(&package.join(DRIVER), "-i", true)?;
+        let program = package.join(DRIVER);
+        drive(&program, "-i", || Ok(endpoint::cable().is_ok()))?;
         settings::set_own_cable()?;
         if let Ok(output) = output {
             endpoint::select(&output)?;
@@ -28,7 +29,8 @@ pub fn remove() -> Result<()> {
     route::to_computer()?;
     if settings::own_cable() {
         if let Ok(entry) = LOCAL_MACHINE.open(ENTRY) {
-            drive(Path::new(&entry.get_string(REMOVER)?), "-u", false)?;
+            let program = entry.get_string(REMOVER)?;
+            drive(Path::new(&program), "-u", || Ok(!endpoint::installed()?))?;
         }
     } else if endpoint::installed()? {
         endpoint::arrange(true)?;
@@ -37,10 +39,10 @@ pub fn remove() -> Result<()> {
     settings::forget()
 }
 
-fn drive(program: &Path, mode: &str, wanted: bool) -> Result<()> {
+fn drive(program: &Path, mode: &str, done: impl Fn() -> Result<bool>) -> Result<()> {
     let status = Command::new(program).args([mode, "-h"]).status()?;
     let limit = Instant::now() + LIMIT;
-    while endpoint::installed()? != wanted {
+    while !done()? {
         if Instant::now() > limit {
             return Err(format!("VB-CABLE setup {mode} changed nothing, {status}").into());
         }

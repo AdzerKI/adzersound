@@ -4,6 +4,7 @@ BeforeAll {
     $settings = 'HKCU:\Software\AdzerSound'
     $memory = 'HKEY_CURRENT_USER\Software\AdzerSound\Receivers\uuid:none'
     $autostart = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $shell = 'HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon'
     $entries = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
     $devices = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\MMDevices\Audio'
     $deviceName = '{a45c254e-df1c-4efd-8020-67d146a850e0},2'
@@ -80,7 +81,7 @@ BeforeAll {
 
     function Get-Memory([string]$name) {
         $key = Get-Item "$settings\$name" -ErrorAction Ignore
-        $key.Property | ForEach-Object { "$_ = $($key.GetValue($_))" }
+        foreach ($value in $key.Property) { "$value = $($key.GetValue($value))" }
     }
 
     function Get-ReceiverName {
@@ -172,8 +173,10 @@ Describe 'a computer without VB-CABLE' {
         Get-Content "$parameters\AdzerSound.toml" | Should -Be '[common]', 'delay.24 = 1.5'
     }
 
-    It 'is as before after removal' {
+    It 'is as before after removal and a restart of the sound of Windows' {
         Uninstall-Program
+        Restart-Service AudioEndpointBuilder -Force
+        Start-Service Audiosrv
         Get-Trace | Should -Be $before
     }
 }
@@ -200,6 +203,23 @@ Describe 'a computer with its own VB-CABLE' {
         Wait-Until { (Get-Cable) -contains 'Living room: on' }
     }
 
+    It 'stays while Explorer restarts' {
+        $running = Get-Process AdzerSound
+        Set-ItemProperty $shell AutoRestartShell 0
+        try {
+            Stop-Process -Name explorer -Force -PassThru | Wait-Process
+            New-ItemProperty $settings Language -Value ru
+            Wait-Until { $running.HasExited -or [AdzerSound.Menu]::Status() -match '\p{IsCyrillic}' } 10
+            Start-Sleep 1
+        } finally {
+            Set-ItemProperty $shell AutoRestartShell 1
+            Remove-ItemProperty $settings Language
+            Start-Process explorer
+        }
+        $running.HasExited | Should -BeFalse
+        Wait-Until { [AdzerSound.Menu]::Status() -notmatch '\p{IsCyrillic}' } 10
+    }
+
     It 'plays FLAC on a receiver which names it, without a stop' {
         Connect-Receiver
         $receiver.Mime | Should -Be 'audio/flac'
@@ -217,7 +237,7 @@ Describe 'a computer with its own VB-CABLE' {
         [AdzerSound.Menu]::Open() | Should -BeTrue
         Enter-Menu 'Delay', '+0.1 s', '+0.1 s'
         Wait-Until { (Get-Memory Extra) -match '^uuid:none 127\.0\.0\.1 \d+/24 = 200$' } 10
-        Find-Entry '+0.1 s' | Should -Not -BeNullOrEmpty
+        [AdzerSound.Menu]::Shows('+0.1 s') | Should -BeTrue
     }
 
     It 'opens its parameters in Notepad from the menu' {

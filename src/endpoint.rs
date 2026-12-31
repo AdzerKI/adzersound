@@ -6,6 +6,10 @@ use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::Duration;
 use wasapi::{Device, DeviceEnumerator, DeviceState, Direction, SampleType, WaveFormat};
+use windows::Win32::Devices::DeviceAndDriverInstallation::{
+    CM_GETIDLIST_DONOTGENERATE, CM_GETIDLIST_FILTER_PRESENT, CM_GETIDLIST_FILTER_SERVICE,
+    CM_Get_Device_ID_List_SizeW, CONFIGRET, CR_NO_SUCH_VALUE, CR_SUCCESS,
+};
 use windows::Win32::Devices::FunctionDiscovery::{
     PKEY_Device_DeviceDesc, PKEY_DeviceInterface_FriendlyName,
 };
@@ -20,9 +24,10 @@ use windows::Win32::System::Com::StructuredStorage::{
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
 use windows::Win32::System::Variant::VT_LPWSTR;
-use windows_core::{GUID, HRESULT, HSTRING, IUnknown, PCWSTR, PWSTR, interface};
+use windows_core::{GUID, HRESULT, HSTRING, IUnknown, PCWSTR, PWSTR, interface, w};
 
 const CABLE: &str = "VB-Audio Virtual Cable";
+const SERVICE: PCWSTR = w!("VBAudioVACMME");
 pub const MAKER_LABEL: &str = "CABLE Input";
 const POLICY: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
 const ROLES: u32 = 3;
@@ -96,7 +101,14 @@ fn cables() -> Result<Vec<IMMDevice>> {
 }
 
 pub fn installed() -> Result<bool> {
-    Ok(!cables()?.is_empty())
+    let flags =
+        CM_GETIDLIST_FILTER_SERVICE | CM_GETIDLIST_FILTER_PRESENT | CM_GETIDLIST_DONOTGENERATE;
+    let mut length = 0;
+    match unsafe { CM_Get_Device_ID_List_SizeW(&mut length, SERVICE, flags) } {
+        CR_SUCCESS => Ok(length > 1),
+        CR_NO_SUCH_VALUE => Ok(false),
+        CONFIGRET(code) => Err(format!("device manager: {code}").into()),
+    }
 }
 
 pub fn arrange(spare: bool) -> Result<()> {

@@ -16,9 +16,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, EnumThreadWindows, GetClassNameW, GetMessageW, HMENU, MSG,
-    MSGF_MENU, MenuItemFromPoint, SetTimer, SetWindowTextW, SetWindowsHookExW, TranslateMessage,
-    WH_MSGFILTER, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_TIMER,
+    CallNextHookEx, DispatchMessageW, EnumThreadWindows, GetClassNameW, GetMessageW, GetSubMenu,
+    HMENU, MSG, MSGF_MENU, MenuItemFromPoint, SetTimer, SetWindowTextW, SetWindowsHookExW,
+    TranslateMessage, WH_MSGFILTER, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_TIMER,
 };
 use windows_core::{BOOL, HSTRING};
 
@@ -294,7 +294,9 @@ impl Panel {
             &PredefinedMenuItem::separator(),
             &exit.0,
         ])?;
-        self.ladder = HMENU(delay.hpopupmenu() as _);
+        let row = menu.items().iter().position(|item| item.id() == delay.id());
+        let row = row.ok_or("no delay in the menu")? as i32;
+        self.ladder = unsafe { GetSubMenu(HMENU(menu.hpopupmenu() as _), row) };
         self.icon.set_menu(Some(Box::new(menu)));
         self.items = [
             outputs,
@@ -444,18 +446,16 @@ impl Panel {
             Status::Busy => text.busy.replace(NAME, &name),
             Status::Refused => text.refused.replace(NAME, &name),
         };
-        let shown = Some((text, icon));
-        if self.shown != shown {
+        let shown = (text, icon);
+        if self.shown.as_ref() != Some(&shown) {
             stale = true;
-            self.shown = shown;
-            if let Some((text, icon)) = &self.shown {
-                self.status.set_text(text.replace('&', "&&"));
-                self.icon.set_tooltip(Some(text))?;
-                let window = HWND(self.icon.window_handle());
-                unsafe { SetWindowTextW(window, &HSTRING::from(text)) }?;
-                let icon = Icon::from_resource(*icon, None)?;
-                self.icon.set_icon(Some(icon))?;
-            }
+            self.status.set_text(shown.0.replace('&', "&&"));
+            let window = HWND(self.icon.window_handle());
+            unsafe { SetWindowTextW(window, &HSTRING::from(&shown.0)) }?;
+            let icon = Icon::from_resource(icon, None)?;
+            let taken = self.icon.set_tooltip(Some(&shown.0));
+            let taken = taken.and_then(|()| self.icon.set_icon(Some(icon)));
+            self.shown = taken.is_ok().then_some(shown);
         }
         if stale {
             repaint();
