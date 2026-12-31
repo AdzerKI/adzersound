@@ -191,28 +191,20 @@ fn leaves(key: &str, value: &Value) -> impl Iterator<Item = (String, f64)> {
 }
 
 fn read(text: &str) -> Table {
-    let header = |line: &str| line.trim_start().starts_with('[');
-    let text = text.trim_start_matches('\u{feff}');
-    let mut lines: Vec<&str> = text.lines().collect();
-    loop {
-        let text = lines.join("\n");
-        let error = match text.parse::<Table>() {
-            Ok(table) => return table,
-            Err(error) => error,
-        };
-        let start = error.span().map_or(0, |span| span.start);
-        let at = text[..start].matches('\n').count();
-        let Some(wrong) = lines[..=at].iter().rposition(|line| !line.is_empty()) else {
-            return Table::new();
-        };
-        let below = lines[wrong + 1..].iter().take_while(|line| !header(line));
-        let below = if header(lines[wrong]) {
-            below.count()
-        } else {
-            0
-        };
-        lines[wrong..=wrong + below].fill("");
+    let (mut right, mut table, mut within) = (String::new(), Table::new(), true);
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let header = line.trim_start().starts_with('[');
+        if !header && !within {
+            continue;
+        }
+        let longer = format!("{right}{line}\n");
+        let read = longer.parse();
+        within = read.is_ok() || !header;
+        if let Ok(read) = read {
+            (right, table) = (longer, read);
+        }
     }
+    table
 }
 
 fn blend(usual: &Value, own: Option<&Value>, range: &RangeInclusive<f64>) -> Value {
@@ -278,6 +270,10 @@ mod tests {
             ),
             (
                 "[common]\ndelay.24 = 1,6\ndelay.16 = 2",
+                [common[0], Some(2.0), common[2]],
+            ),
+            (
+                "[common]\ndelay.24 = [2\ndelay.16 = 2",
                 [common[0], Some(2.0), common[2]],
             ),
             (
