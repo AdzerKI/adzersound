@@ -10,10 +10,10 @@ A Windows app that streams Hi-Res sound to AV receivers and other UPnP (DLNA) eq
 
 ## Features
 
-- up to 24 bit 192 kHz, no lossy compression, WAV or FLAC
+- lossless sound up to 24 bit 192 kHz, in WAV or FLAC
 - minimal delay
-- receiver volume on the Windows volume keys
-- delay and timing values of your own: "Advanced settings…" in the menu
+- the Windows volume keys change the receiver volume
+- the delay and other settings can be changed in "Advanced settings…"
 
 ## Requirements
 
@@ -24,7 +24,7 @@ A Windows app that streams Hi-Res sound to AV receivers and other UPnP (DLNA) eq
 ## Installation
 
 1. Run [`AdzerSound-Setup.exe`](https://github.com/AdzerKI/adzersound/releases/latest/download/AdzerSound-Setup.exe). If Windows stops it: "More info" → "Run anyway".
-2. Click the icon next to the clock and choose the receiver. When you turn the receiver on, connecting takes about a minute. To disconnect, choose it again.
+2. Click the icon next to the clock and choose the receiver. If the receiver has just been turned on, connecting takes about a minute. To disconnect, choose it again.
 
 ## Development
 
